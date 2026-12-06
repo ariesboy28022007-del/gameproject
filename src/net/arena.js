@@ -11,6 +11,7 @@ import {
 } from '../physics.js';
 // While recently hit, steering is weak so knockback can really push a player off a small island.
 const HIT_STUN_CONTROL = 0.2;
+const MAX_QUEUED_INPUTS = 6; // beyond this the oldest inputs are skipped instead of adding delay
 // Map scale is tied to the jump in physics.js: a row must be reachable with a comfortable margin
 // (ROW_STEP well under the jump height) while skipping a whole row stays impossible
 // (2 * ROW_STEP above the jump height). tests/online.test.js enforces both.
@@ -98,6 +99,37 @@ export function movePlayer(p, platforms, dt) {
   }
   p.y = y;
 }
+/**
+ * One tick of a player's own movement: crouch, steering, jump, gravity and collisions.
+ * The server runs it for everyone; the browser runs it for the local player (prediction), so the
+ * two stay identical. `k` is this tick's input, `prev` the previous tick's.
+ */
+export function stepMovement(p, k, prev, platforms, dt) {
+  p.immune = Math.max(0, p.immune - dt);
+  const oldBottom = p.y + p.h,
+    wanted = bodyHeight(k.crouch);
+  if (
+    wanted <= p.h ||
+    !platforms.some(b => !b.gone && overlap({ ...p, y: oldBottom - wanted, h: wanted }, b))
+  ) {
+    p.h = wanted;
+    p.y = oldBottom - p.h;
+  }
+  const dir = Number(!!k.right) - Number(!!k.left);
+  if (dir) p.face = dir;
+  p.vx = accelerate(
+    p.vx,
+    dir,
+    walkSpeed(k.crouch),
+    (p.ground ? PHYSICS.groundAccel : PHYSICS.airAccel) * (p.immune > 0 ? HIT_STUN_CONTROL : 1),
+    dt,
+  );
+  updateJumpTimers(p, k.jump && !prev.jump, dt);
+  const jumped = startJump(p);
+  p.vy = applyGravity(p.vy, dt);
+  movePlayer(p, platforms, dt);
+  return jumped;
+}
 export class Arena {
   constructor(members, random = Math.random) {
     this.random = random;
@@ -138,6 +170,8 @@ export class Arena {
       immune: 0,
       charge: 0,
       input: {},
+      queue: [], // inputs received but not yet simulated, one is used per tick
+      ack: 0, // sequence number of the input used in the latest tick (the client replays newer ones)
       previous: {},
       lastInput: 0,
     }));
@@ -190,7 +224,8 @@ export class Arena {
     const p = this.players.find(p => p.id === id);
     if (!p || !p.alive) return;
     const num = v => typeof v === 'number' && Number.isFinite(v);
-    p.input = {
+    const entry = {
+      seq: Number.isInteger(data.seq) ? clamp(data.seq, 0, 2 ** 31) : 0,
       left: data.left === true,
       right: data.right === true,
       jump: data.jump === true,
@@ -200,6 +235,8 @@ export class Arena {
       slot: [1, 2, 3].includes(data.slot) ? data.slot : 0,
       aim: num(data.aim) ? clamp(data.aim, -Math.PI, Math.PI) : null,
     };
+    p.queue.push(entry);
+    if (p.queue.length > MAX_QUEUED_INPUTS) p.queue.splice(0, p.queue.length - MAX_QUEUED_INPUTS);
     p.lastInput = this.time;
   }
   disconnect(id) {
@@ -257,36 +294,16 @@ export class Arena {
     const attacks = [];
     for (const p of this.players) {
       if (!p.alive) continue;
+      if (p.queue.length) p.input = p.queue.shift(); // an empty queue repeats the last input
+      p.ack = p.input.seq ?? 0;
       const k = this.time - p.lastInput > 1 ? {} : p.input,
         prev = p.previous;
       p.cooldown = Math.max(0, p.cooldown - dt);
-      p.immune = Math.max(0, p.immune - dt);
       if (k.slot && (k.slot === 1 || (k.slot === 2 && p.sword) || (k.slot === 3 && p.bow))) {
         if (p.weapon !== k.slot) p.charge = 0;
         p.weapon = k.slot;
       }
-      const oldBottom = p.y + p.h,
-        wanted = bodyHeight(k.crouch);
-      if (
-        wanted <= p.h ||
-        !this.platforms.some(b => !b.gone && overlap({ ...p, y: oldBottom - wanted, h: wanted }, b))
-      ) {
-        p.h = wanted;
-        p.y = oldBottom - p.h;
-      }
-      const dir = Number(!!k.right) - Number(!!k.left);
-      if (dir) p.face = dir;
-      p.vx = accelerate(
-        p.vx,
-        dir,
-        walkSpeed(k.crouch),
-        (p.ground ? PHYSICS.groundAccel : PHYSICS.airAccel) * (p.immune > 0 ? HIT_STUN_CONTROL : 1),
-        dt,
-      );
-      updateJumpTimers(p, k.jump && !prev.jump, dt);
-      if (startJump(p)) this.emit('jump', p);
-      p.vy = applyGravity(p.vy, dt);
-      movePlayer(p, this.platforms, dt);
+      if (stepMovement(p, k, prev, this.platforms, dt)) this.emit('jump', p);
       if (k.use && !prev.use) {
         const c = this.chests.find(
           c => Math.abs(c.x + 16 - p.x - 14) < 70 && Math.abs(c.y - p.y) < 65,
@@ -410,7 +427,7 @@ export class Arena {
         .map(({ id, crack, gone, drop }) => ({ id, crack, gone, drop: Math.round(drop || 0) })),
       chests: this.chests,
       arrows: this.arrows,
-      players: this.players.map(({ input, previous, lastInput, ...p }) => p),
+      players: this.players.map(({ input, queue, previous, lastInput, ...p }) => p),
     };
   }
 }

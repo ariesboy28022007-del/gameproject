@@ -1,7 +1,7 @@
 // HTTP + WebSocket server: serves the static game files and runs the authoritative arena.
 //   POST /api/join  -> { id, token, code }       (create or enter a room)
 //   WS   /ws        -> client sends {type:'hello', token}, then {type:'ready'|'leave'|'input'};
-//                      server pushes {type:'layout'} once per match and {type:'state'} at 20 Hz.
+//                      server pushes {type:'layout'} once per match and {type:'state'} at 30 Hz.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import { acceptWebSocket } from './src/net/ws.js';
 const MAX_BODY_BYTES = 4096;
 const JOIN_LIMIT = { windowMs: 60_000, max: 25 };
 const MAX_WS_PER_IP = 30;
-const MAX_MESSAGES_PER_SECOND = 120; // the client sends about 30 inputs per second
+const MAX_MESSAGES_PER_SECOND = 150; // the client sends one input per 60 Hz tick
 const HELLO_TIMEOUT_MS = 5000;
 const TICK_MS = 1000 / 60;
 
@@ -277,7 +277,7 @@ export function createServer({ trustProxy = process.env.TRUST_PROXY === '1' } = 
     }
   }
 
-  // Fixed 60 Hz simulation; states are pushed to every client at 20 Hz.
+  // Fixed 60 Hz simulation; states are pushed to every client at 30 Hz.
   let previous = performance.now();
   let accumulator = 0;
   let frames = 0;
@@ -289,7 +289,7 @@ export function createServer({ trustProxy = process.env.TRUST_PROXY === '1' } = 
       rooms.tick();
       accumulator -= 1 / 60;
     }
-    if (++frames % 3 === 0) broadcastStates();
+    if (++frames % 2 === 0) broadcastStates();
     if (frames % 3600 === 0)
       for (const [ip, entry] of joinLimits)
         if (Date.now() - entry.time > JOIN_LIMIT.windowMs) joinLimits.delete(ip);

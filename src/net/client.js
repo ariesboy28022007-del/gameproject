@@ -3,6 +3,7 @@ import { Renderer } from '../render.js';
 import { normalizeBindings, toggleBinding, movementInput, LABELS } from '../controls.js';
 import { mountTouchControls, prefersTouch } from '../touch.js';
 import { WIDTH, FLOOR } from './arena.js';
+import { Predictor } from './predict.js';
 const $ = id => document.getElementById(id),
   canvas = $('arena'),
   ctx = canvas.getContext('2d');
@@ -26,6 +27,7 @@ let session = null,
   connected = false,
   lastMessage = 0,
   roundTime = -1;
+const predictor = new Predictor();
 try {
   bindings = normalizeBindings(JSON.parse(localStorage.getItem('koth-settings') || '{}').bindings);
   $('name').value = localStorage.getItem('koth-name') || '';
@@ -143,6 +145,8 @@ function handleMessage(message) {
       alive = g?.players.filter(p => p.alive) || [],
       me = g?.players.find(p => p.id === session.id);
     if (g) applyPlatformState(g);
+    if (g?.phase === 'running') predictor.reconcile(me, g.platforms);
+    else predictor.reset();
     arenaAudio.consume(g, me?.alive ? me : alive[watch % Math.max(1, alive.length)]);
     lastMessage = performance.now();
     connected = true;
@@ -220,6 +224,7 @@ function reset() {
   audio.setActive(false);
   closeSocket();
   layout = null;
+  predictor.reset();
   session = null;
   snapshot = null;
   keys = {};
@@ -228,7 +233,7 @@ function reset() {
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
   document.body.classList.remove('playing');
   touch.releaseAll();
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.1';
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.2';
 }
 $('leave').onclick = () => {
   sendMessage({ type: 'leave' });
@@ -239,6 +244,7 @@ function updateUI() {
     g = s.game,
     running = g?.phase === 'running';
   if (running && g.time < roundTime) {
+    predictor.reset();
     drawn.clear();
     selected = 1;
     keys = {};
@@ -349,35 +355,47 @@ document.addEventListener('visibilitychange', () => {
 });
 canvas.addEventListener('pointermove', e => (mouse = { x: e.clientX, y: e.clientY }));
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-// Input goes out about 30 times a second over the WebSocket; it doubles as the heartbeat that
-// keeps lobby players and spectators connected. Taps shorter than one interval are latched so a
-// quick jump or hit is never lost between two samples.
-const INPUT_INTERVAL_MS = 33;
-setInterval(() => {
-  if (!session) return;
-  const p = snapshot?.game?.players.find(p => p.id === session.id),
-    d = drawn.get(session.id) || p;
+// One input per 60 Hz tick goes out over the WebSocket, numbered so the server can say which one
+// it has used. The same tick moves the local player at once (prediction), so controls respond
+// without waiting for the network. Taps shorter than a tick are latched so a quick jump or hit is
+// never lost. Outside a match a slow heartbeat keeps lobby players and spectators connected.
+const TICK_MS = 1000 / 60;
+let tickClock = performance.now(),
+  idleTicks = 0;
+function inputTick() {
+  const game = snapshot?.game,
+    me = game?.players.find(p => p.id === session.id),
+    d = drawn.get(session.id) || me;
   const held = { ...keys, ...touch.keys(bindings) };
   const move = movementInput(held, bindings);
-  sendMessage({
-    type: 'input',
-    input: {
-      ...move,
-      jump: move.jump || latch.jump,
-      use: move.use || latch.use,
-      attack: !!(held.KeyJ || held.Mouse) || latch.attack,
-      slot: selected,
-      aim:
-        mouse && d
-          ? Math.atan2(
-              mouse.y / scale + camera.y - d.y - (p?.h || 48) * 0.4,
-              mouse.x / scale + camera.x - d.x - 14,
-            )
-          : null,
-    },
-  });
+  const input = {
+    ...move,
+    jump: move.jump || latch.jump,
+    use: move.use || latch.use,
+    attack: !!(held.KeyJ || held.Mouse) || latch.attack,
+    slot: selected,
+    aim:
+      mouse && d
+        ? Math.atan2(
+            mouse.y / scale + camera.y - d.y - (me?.h || 48) * 0.4,
+            mouse.x / scale + camera.x - d.x - 14,
+          )
+        : null,
+  };
   latch = { jump: false, use: false, attack: false };
-}, INPUT_INTERVAL_MS);
+  if (game?.phase === 'running' && me?.alive)
+    sendMessage({ type: 'input', input: predictor.tick(input, game.platforms) });
+  else if (++idleTicks % 10 === 0) sendMessage({ type: 'input', input });
+}
+setInterval(() => {
+  if (!session) return (tickClock = performance.now());
+  const now = performance.now();
+  tickClock = Math.max(tickClock, now - 100); // after a stall do not replay seconds of ticks
+  for (let n = 0; tickClock + TICK_MS <= now && n < 6; n++) {
+    tickClock += TICK_MS;
+    inputTick();
+  }
+}, 8);
 function resize() {
   width = innerWidth;
   height = innerHeight;
@@ -446,11 +464,18 @@ function render(now) {
     const alive = g.players.filter(p => p.alive),
       me = g.players.find(p => p.id === session?.id),
       target = me?.alive ? me : alive[watch % Math.max(1, alive.length)] || me || g.players[0];
+    predictor.glide(dt);
+    const mine = predictor.position();
     for (const p of g.players) {
       const d = drawn.get(p.id) || { x: p.x, y: p.y };
-      const blend = 1 - Math.exp(-dt * 22);
-      d.x += (p.x - d.x) * blend;
-      d.y += (p.y - d.y) * blend;
+      if (p.id === session?.id && mine) {
+        d.x = mine.x; // the local player is predicted, not interpolated
+        d.y = mine.y;
+      } else {
+        const blend = 1 - Math.exp(-dt * 22);
+        d.x += (p.x - d.x) * blend;
+        d.y += (p.y - d.y) * blend;
+      }
       drawn.set(p.id, d);
     }
     if (target) {
@@ -584,3 +609,12 @@ function render(now) {
   requestAnimationFrame(render);
 }
 requestAnimationFrame(render);
+// Explicit test hook, enabled only for local automated verification.
+if (new URLSearchParams(location.search).has('test'))
+  window.__online = {
+    predictor,
+    get snapshot() {
+      return snapshot;
+    },
+    drawn,
+  };
