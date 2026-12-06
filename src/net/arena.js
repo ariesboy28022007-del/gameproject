@@ -177,7 +177,7 @@ export class Arena {
     }));
   }
   emit(type, p) {
-    this.events.push({ id: ++this.eventSerial, type, x: p.x, y: p.y, time: this.time });
+    this.events.push({ id: ++this.eventSerial, type, by: p.id, x: p.x, y: p.y, time: this.time });
     this.events = this.events.slice(-96);
   }
   addChest(p, loot) {

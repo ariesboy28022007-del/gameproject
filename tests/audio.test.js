@@ -61,3 +61,26 @@ test('music and effects have independent volume and mute with hidden page', () =
     musicVolume: 0,
   });
 });
+test('own attack sound is not echoed from the server, other players still are', () => {
+  const heard = [],
+    a = new ArenaAudio({ setActive() {}, play: (...args) => heard.push(args) }),
+    p = { x: 0, y: 0 };
+  a.consume({ time: 1, phase: 'running', events: [] }, p, 'me');
+  a.consume(
+    {
+      time: 2,
+      phase: 'running',
+      events: [
+        { id: 1, type: 'attack', by: 'me', x: 0, y: 0 },
+        { id: 2, type: 'attack', by: 'other', x: 0, y: 0 },
+        { id: 3, type: 'hit', by: 'me', x: 0, y: 0 },
+      ],
+    },
+    p,
+    'me',
+  );
+  assert.deepEqual(heard, [
+    ['attack', 1],
+    ['hit', 1],
+  ]);
+});

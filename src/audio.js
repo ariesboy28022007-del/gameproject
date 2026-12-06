@@ -164,7 +164,8 @@ export class ArenaAudio {
     this.time = -1;
     this.last = 0;
   }
-  consume(g, listener) {
+  /** `ownId`: that player's attack sound is played at once by the client, so skip the echo. */
+  consume(g, listener, ownId) {
     if (!g) {
       this.reset();
       this.audio.setActive(false);
@@ -179,6 +180,7 @@ export class ArenaAudio {
       for (const e of events)
         if (e.id > this.last) {
           this.last = e.id;
+          if (e.type === 'attack' && e.by === ownId) continue;
           const distance = listener ? Math.hypot(e.x - listener.x, e.y - listener.y) : Infinity;
           const gain = e.type === 'win' ? 1 : Math.max(0, 1 - distance / 700);
           this.audio.play(e.type, gain);

@@ -28,6 +28,19 @@ let session = null,
   lastMessage = 0,
   roundTime = -1;
 const predictor = new Predictor();
+// A melee swing shows and sounds at once; the server still decides whether it hits.
+let swingUntil = 0,
+  attackReadyAt = 0,
+  attackHeld = false;
+function predictSwing(me, attacking) {
+  const now = performance.now();
+  if (attacking && !attackHeld && me.weapon !== 3 && now >= attackReadyAt) {
+    swingUntil = now + (me.weapon === 2 ? 300 : 230);
+    attackReadyAt = now + (me.weapon === 2 ? 480 : 380);
+    audio.play('attack', 1);
+  }
+  attackHeld = attacking;
+}
 try {
   bindings = normalizeBindings(JSON.parse(localStorage.getItem('koth-settings') || '{}').bindings);
   $('name').value = localStorage.getItem('koth-name') || '';
@@ -147,7 +160,7 @@ function handleMessage(message) {
     if (g) applyPlatformState(g);
     if (g?.phase === 'running') predictor.reconcile(me, g.platforms);
     else predictor.reset();
-    arenaAudio.consume(g, me?.alive ? me : alive[watch % Math.max(1, alive.length)]);
+    arenaAudio.consume(g, me?.alive ? me : alive[watch % Math.max(1, alive.length)], session.id);
     lastMessage = performance.now();
     connected = true;
     $('connection').textContent = 'КОМНАТА ' + session.code;
@@ -233,7 +246,7 @@ function reset() {
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
   document.body.classList.remove('playing');
   touch.releaseAll();
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.2';
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.3';
 }
 $('leave').onclick = () => {
   sendMessage({ type: 'leave' });
@@ -383,9 +396,10 @@ function inputTick() {
         : null,
   };
   latch = { jump: false, use: false, attack: false };
-  if (game?.phase === 'running' && me?.alive)
+  if (game?.phase === 'running' && me?.alive) {
+    predictSwing(me, input.attack);
     sendMessage({ type: 'input', input: predictor.tick(input, game.platforms) });
-  else if (++idleTicks % 10 === 0) sendMessage({ type: 'input', input });
+  } else if (++idleTicks % 10 === 0) sendMessage({ type: 'input', input });
 }
 setInterval(() => {
   if (!session) return (tickClock = performance.now());
@@ -547,7 +561,7 @@ function render(now) {
           dir: p.face,
           inv: p.immune,
           walk: now * 0.014,
-          swing: p.cooldown > 0.15 ? 1 : 0,
+          swing: (p.id === session?.id ? now < swingUntil : p.cooldown > 0.15) ? 1 : 0,
           weapon: ['', 'fists', 'sword', 'bow'][p.weapon],
           color: colors[p.color % 10],
         },
