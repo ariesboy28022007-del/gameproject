@@ -129,6 +129,17 @@ input {
   border-radius: 6px;
   font: 700 17px Arial;
 }
+select {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 13px;
+  background: #071c1e;
+  color: white;
+  border: 1px solid #54746a;
+  border-radius: 6px;
+  font: 700 15px Arial;
+}
 #code {
   text-transform: uppercase;
   letter-spacing: 4px;

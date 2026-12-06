@@ -25,7 +25,18 @@ export const WIDTH = 2400,
 // The lava used to be tuned for 98 px rows; keep the same pace per row on the taller map.
 const LAVA_SCALE = ROW_STEP / 98;
 const EDGE_MARGIN = 70; // keeps the widest island fully inside the map
-export function createPlatforms() {
+/**
+ * Arena maps. Every map has the same island layout; `ice` makes most islands slippery and `lava`
+ * scales how fast the lava rises. Looks live in the client (`client.js`).
+ */
+export const ARENA_THEMES = [
+  { name: 'Изумрудные руины', ice: false, lava: 1 },
+  { name: 'Ледяной предел', ice: true, lava: 1 },
+  { name: 'Пепельная цитадель', ice: false, lava: 1.25 },
+];
+export const themeIndex = value => (Number.isInteger(value) && ARENA_THEMES[value] ? value : 0);
+export function createPlatforms(theme = 0) {
+  const icy = ARENA_THEMES[themeIndex(theme)].ice;
   const out = [{ id: 0, x: 0, y: FLOOR, w: WIDTH, h: 80 }];
   const add = (cx, y, w, extra = {}) => {
     const found = out.find(p => p.x + p.w / 2 === cx && p.y === y);
@@ -65,6 +76,9 @@ export function createPlatforms() {
       add(x, FLOOR - row * ROW_STEP + offset, [88, 104, 120][row % 3], {
         row,
         choke: row === 12 || row === 22,
+        // Two rows in three are icy; choke points and the last approach stay solid so the
+        // final climb to the crown is not a lottery.
+        ice: icy && row % 3 !== 0 && row !== 12 && row !== 22 && row < 33,
       });
     }
   }
@@ -121,18 +135,26 @@ export function stepMovement(p, k, prev, platforms, dt) {
     p.vx,
     dir,
     walkSpeed(k.crouch),
-    (p.ground ? PHYSICS.groundAccel : PHYSICS.airAccel) * (p.immune > 0 ? HIT_STUN_CONTROL : 1),
+    (p.ground ? (p.onIce ? PHYSICS.iceAccel : PHYSICS.groundAccel) : PHYSICS.airAccel) *
+      (p.immune > 0 ? HIT_STUN_CONTROL : 1),
     dt,
   );
   updateJumpTimers(p, k.jump && !prev.jump, dt);
   const jumped = startJump(p);
   p.vy = applyGravity(p.vy, dt);
   movePlayer(p, platforms, dt);
+  const floor =
+    p.ground &&
+    platforms.find(
+      b => !b.gone && Math.abs(p.y + p.h - b.y) < 0.5 && p.x + p.w > b.x && p.x < b.x + b.w,
+    );
+  p.onIce = !!floor?.ice;
   return jumped;
 }
 export class Arena {
-  constructor(members, random = Math.random) {
+  constructor(members, random = Math.random, theme = 0) {
     this.random = random;
+    this.theme = themeIndex(theme);
     this.time = 0;
     this.phase = 'running';
     this.winner = null;
@@ -143,7 +165,7 @@ export class Arena {
     this.serial = 0;
     this.events = [];
     this.eventSerial = 0;
-    this.platforms = createPlatforms();
+    this.platforms = createPlatforms(this.theme);
     this.chests = [];
     this.arrows = [];
     this.players = members.map((m, i) => ({
@@ -161,6 +183,7 @@ export class Arena {
       hp: 100,
       alive: true,
       ground: true,
+      onIce: false,
       face: 1,
       weapon: 1,
       sword: false,
@@ -263,7 +286,11 @@ export class Arena {
     if (this.time > 12)
       this.lava = Math.max(
         TOP + 65,
-        this.lava - (13 + Math.min(15, (this.time - 12) * 0.08)) * LAVA_SCALE * dt,
+        this.lava -
+          (13 + Math.min(15, (this.time - 12) * 0.08)) *
+            LAVA_SCALE *
+            ARENA_THEMES[this.theme].lava *
+            dt,
       );
     if (this.lava <= TOP + 65) {
       this.collapse -= dt;
@@ -412,7 +439,15 @@ export class Arena {
   }
   /** Static island layout; sent once per match instead of inside every snapshot. */
   layout() {
-    return this.platforms.map(({ id, x, y, w, h, top }) => ({ id, x, y, w, h, top: !!top }));
+    return this.platforms.map(({ id, x, y, w, h, top, ice }) => ({
+      id,
+      x,
+      y,
+      w,
+      h,
+      top: !!top,
+      ice: !!ice,
+    }));
   }
   snapshot() {
     return {

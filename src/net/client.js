@@ -2,7 +2,7 @@ import { GameAudio, ArenaAudio } from '../audio.js';
 import { Renderer } from '../render.js';
 import { normalizeBindings, toggleBinding, movementInput, LABELS } from '../controls.js';
 import { mountTouchControls, prefersTouch } from '../touch.js';
-import { WIDTH, FLOOR } from './arena.js';
+import { WIDTH, FLOOR, ARENA_THEMES, themeIndex } from './arena.js';
 import { Predictor } from './predict.js';
 const $ = id => document.getElementById(id),
   canvas = $('arena'),
@@ -10,6 +10,7 @@ const $ = id => document.getElementById(id),
 let session = null,
   ws = null,
   layout = null,
+  theme = 0,
   reconnectTimer = 0,
   latch = { jump: false, use: false, attack: false },
   snapshot = null,
@@ -151,9 +152,12 @@ function applyPlatformState(g) {
   g.platforms = (layout || []).map(b => (live.has(b.id) ? { ...b, ...live.get(b.id) } : b));
 }
 function handleMessage(message) {
-  if (message.type === 'layout') layout = message.platforms;
-  else if (message.type === 'state') {
+  if (message.type === 'layout') {
+    layout = message.platforms;
+    theme = themeIndex(message.theme);
+  } else if (message.type === 'state') {
     snapshot = message;
+    theme = themeIndex(message.map);
     const g = snapshot.game,
       alive = g?.players.filter(p => p.alive) || [],
       me = g?.players.find(p => p.id === session.id);
@@ -196,7 +200,12 @@ async function join(create) {
   audio.unlock();
   $('join').disabled = $('create').disabled = true;
   try {
-    session = await post('join', { create, code: $('code').value, name: $('name').value });
+    session = await post('join', {
+      create,
+      code: $('code').value,
+      name: $('name').value,
+      map: +$('map').value,
+    });
     try {
       localStorage.setItem('koth-name', $('name').value);
     } catch {}
@@ -246,7 +255,7 @@ function reset() {
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
   document.body.classList.remove('playing');
   touch.releaseAll();
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.3';
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.4';
 }
 $('leave').onclick = () => {
   sendMessage({ type: 'leave' });
@@ -267,6 +276,7 @@ function updateUI() {
   $('match').hidden = !running;
   document.body.classList.toggle('playing', running);
   $('room-code').textContent = 'Комната ' + s.code;
+  $('lobby-map').textContent = ARENA_THEMES[themeIndex(s.map)].name.toUpperCase() + ' · КАРТА';
   if (!running) {
     const winner = g?.players.find(p => p.id === g.winner);
     $('lobby-message').textContent =
@@ -436,6 +446,45 @@ const colors = [
   '#86aaf5',
   '#d5b79a',
 ];
+// Colours and weather per map, same order as ARENA_THEMES. `drift` > 0 makes the specks fall.
+const LOOKS = [
+  {
+    sky: ['#081d26', '#285047'],
+    pillar: '#112d31',
+    cap: '#1b3b3b',
+    block: '#3d5c51',
+    iceBlock: '#3d5c51',
+    summit: '#657266',
+    edge: '#9bb975',
+    iceEdge: '#9bb975',
+    speck: '#d3f7a8',
+    drift: -1,
+  },
+  {
+    sky: ['#0d1a33', '#5f87a6'],
+    pillar: '#294766',
+    cap: '#3c6285',
+    block: '#4a6a85',
+    iceBlock: '#6fa9c7',
+    summit: '#8fb0c4',
+    edge: '#cfeaf2',
+    iceEdge: '#effcff',
+    speck: '#eaf8ff',
+    drift: 1,
+  },
+  {
+    sky: ['#1d1228', '#7a4a52'],
+    pillar: '#3a2634',
+    cap: '#4d3343',
+    block: '#5a4552',
+    iceBlock: '#5a4552',
+    summit: '#7b6470',
+    edge: '#da9a73',
+    iceEdge: '#da9a73',
+    speck: '#ffb36b',
+    drift: -1.6,
+  },
+];
 function rect(x, y, w, h, color) {
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
@@ -450,26 +499,27 @@ function render(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
   last = now;
   ctx.clearRect(0, 0, width, height);
+  const look = LOOKS[theme];
   const bg = ctx.createLinearGradient(0, 0, 0, height);
-  bg.addColorStop(0, '#081d26');
-  bg.addColorStop(1, '#285047');
+  bg.addColorStop(0, look.sky[0]);
+  bg.addColorStop(1, look.sky[1]);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
   // Distant pillars and floating motes give the arena its emerald ruin silhouette.
   for (let i = 0; i < 14; i++) {
     const x =
       ((((i * 197 - camera.x * 0.15 * scale) % (width + 200)) + width + 200) % (width + 200)) - 100;
-    rect(x, height * 0.18 + (i % 3) * 60, 45, height, '#112d31');
-    rect(x - 9, height * 0.18 + (i % 3) * 60, 63, 15, '#1b3b3b');
+    rect(x, height * 0.18 + (i % 3) * 60, 45, height, look.pillar);
+    rect(x - 9, height * 0.18 + (i % 3) * 60, 63, 15, look.cap);
   }
   for (let i = 0; i < 36; i++) {
     ctx.globalAlpha = 0.2 + (i % 4) * 0.1;
     rect(
       (i * 137 + now * 0.007) % width,
-      (i * 73 - now * 0.008 + height * 100) % height,
+      (i * 73 + now * 0.008 * look.drift + height * 100) % height,
       2,
       2,
-      '#d3f7a8',
+      look.speck,
     );
   }
   ctx.globalAlpha = 1;
@@ -512,8 +562,14 @@ function render(now) {
       }
       if (b.y < camera.y - 100 || b.y > camera.y + height / scale + 100) continue;
       const wobble = b.crack ? Math.sin(now * 0.07) * 3 : 0;
-      rect(b.x + wobble, b.y, b.w, b.h, b.crack ? '#b68655' : b.top ? '#657266' : '#3d5c51');
-      rect(b.x + wobble, b.y, b.w, 6, b.crack ? '#ffbd6e' : '#9bb975');
+      rect(
+        b.x + wobble,
+        b.y,
+        b.w,
+        b.h,
+        b.crack ? '#b68655' : b.top ? look.summit : b.ice ? look.iceBlock : look.block,
+      );
+      rect(b.x + wobble, b.y, b.w, 6, b.crack ? '#ffbd6e' : b.ice ? look.iceEdge : look.edge);
       for (let x = b.x + 40; x < b.x + b.w; x += 80) rect(x, b.y + 9, 2, b.h - 9, '#243e38');
       if (b.crack) {
         ctx.strokeStyle = '#382c29';

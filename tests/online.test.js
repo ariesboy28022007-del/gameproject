@@ -170,7 +170,7 @@ test('server arrow damages opponent and is consumed', () => {
 });
 
 const JUMP_HEIGHT = PHYSICS.jumpVelocity ** 2 / (2 * PHYSICS.gravity);
-function jump(a, b, platforms) {
+function jump(a, b, platforms, speeds = [0, null]) {
   const dir = Math.sign(b.x + b.w / 2 - a.x - a.w / 2) || 1;
   for (const fraction of a.id === 0
     ? [
@@ -178,7 +178,9 @@ function jump(a, b, platforms) {
         Math.max(0, Math.min(1, (b.x + b.w + 60) / (a.w - PHYSICS.width))),
       ]
     : [0, 0.25, 0.5, 0.75, 1])
-    for (const initial of [0, dir * PHYSICS.runSpeed])
+    for (const initial of (typeof speeds === 'function' ? speeds(a) : speeds).map(
+      v => v ?? dir * PHYSICS.runSpeed,
+    ))
       for (const delay of [0, 6, 12, 18]) {
         const p = {
           x: a.x + (a.w - PHYSICS.width) * fraction,
@@ -210,16 +212,15 @@ function jump(a, b, platforms) {
   return false;
 }
 
-test('every island and summit is reachable with solid collisions and steering', () => {
-  const platforms = createPlatforms(),
-    edges = new Map();
+function assertReachable(platforms, speeds) {
+  const edges = new Map();
   for (const a of platforms) {
     edges.set(a.id, []);
     for (const b of platforms) {
       const dy = a.y - b.y;
       if (dy < 0 || dy > JUMP_HEIGHT || a === b || a.x + a.w + 330 < b.x || b.x + b.w + 330 < a.x)
         continue;
-      if (jump(a, b, platforms)) edges.get(a.id).push(b.id);
+      if (jump(a, b, platforms, speeds)) edges.get(a.id).push(b.id);
     }
   }
   const reachable = blocked => {
@@ -236,6 +237,16 @@ test('every island and summit is reachable with solid collisions and steering', 
       !platforms.some(p => p.top && reachable(choke.id).has(p.id)),
       'cannot bypass the shared island',
     );
+}
+test('every island and summit is reachable with solid collisions and steering', () => {
+  assertReachable(createPlatforms(), [0, null]);
+});
+test('icy map stays fully reachable with no run-up from icy islands', () => {
+  const platforms = createPlatforms(1);
+  assert.ok(platforms.filter(p => p.ice).length > 30);
+  assert.ok(platforms.filter(p => p.choke).every(p => !p.ice));
+  // Ice never lets you build speed, so icy islands are tested from a standstill.
+  assertReachable(platforms, a => (a.ice ? [0] : [0, null]));
 });
 test('ceiling stops upward motion, side faces block movement, removed stones do not', () => {
   const ceiling = { x: 100, y: 100, w: 100, h: 22 };
@@ -380,4 +391,52 @@ test('map scale fits the shared jump: rows are easy to climb but no row can be s
   const worstRowGap = ROW_STEP + 9; // islands are staggered by up to 9 px vertically
   assert.ok(worstRowGap <= jumpHeight * 0.8, `rows too tall for a ${jumpHeight} px jump`);
   assert.ok(2 * ROW_STEP - 9 > jumpHeight, `a ${jumpHeight} px jump could skip a whole row`);
+});
+
+test('maps: room picks the theme, ice lowers grip, ash raises the lava faster', () => {
+  const rooms = new Rooms();
+  const a = rooms.join({ create: true, name: 'A', map: 1 }),
+    b = rooms.join({ create: true, name: 'B', map: 99 });
+  assert.equal(rooms.get(a.token).room.map, 1);
+  assert.equal(rooms.get(b.token).room.map, 0); // unknown maps fall back to the first
+  assert.equal(rooms.snapshot(rooms.get(a.token).room).map, 1);
+  const frame = map => {
+    const g = new Arena(members.slice(0, 2), () => 0.3, map);
+    g.chests = [];
+    g.players[0].x = 1000;
+    g.players[0].y = FLOOR - 48; // the floor is never icy
+    return g;
+  };
+  assert.equal(
+    frame(1)
+      .layout()
+      .find(p => p.id === 0).ice,
+    false,
+  );
+  assert.ok(
+    frame(1)
+      .layout()
+      .some(p => p.ice),
+  );
+  assert.ok(
+    !frame(0)
+      .layout()
+      .some(p => p.ice),
+  );
+  // On ice the same input builds speed much more slowly than on stone.
+  const speedAfter = icy => {
+    const g = frame(0),
+      p = g.players[0];
+    g.platforms = [{ id: 0, x: 0, y: FLOOR, w: 2400, h: 80, ice: icy }];
+    g.input(p.id, { right: true });
+    run(g, 20);
+    return p.vx;
+  };
+  assert.ok(speedAfter(true) < speedAfter(false) * 0.75);
+  const lava = map => {
+    const g = frame(map);
+    run(g, 60 * 20);
+    return FLOOR + 180 - g.lava;
+  };
+  assert.ok(lava(2) > lava(0) * 1.2);
 });

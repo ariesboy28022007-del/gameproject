@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Arena, STEP } from './arena.js';
+import { Arena, STEP, themeIndex } from './arena.js';
 
 /** Rule violation whose message is meant to be shown to the player as-is. */
 export class GameError extends Error {
@@ -16,7 +16,7 @@ export class Rooms {
     this.rooms = new Map();
     this.sessions = new Map();
   }
-  join({ name, code, create }, now = Date.now()) {
+  join({ name, code, create, map }, now = Date.now()) {
     if (this.sessions.size >= 200) throw new GameError('Сервер заполнен');
     let room;
     if (create) {
@@ -25,7 +25,7 @@ export class Rooms {
       do {
         key = randomBytes(3).toString('hex').toUpperCase();
       } while (this.rooms.has(key));
-      room = { code: key, members: [], game: null, countdown: null };
+      room = { code: key, members: [], game: null, countdown: null, map: themeIndex(map) };
       this.rooms.set(key, room);
     } else {
       room = this.rooms.get(typeof code === 'string' ? code.trim().toUpperCase() : '');
@@ -87,7 +87,7 @@ export class Rooms {
       if (room.countdown !== null) {
         room.countdown -= STEP;
         if (room.countdown <= 0) {
-          room.game = new Arena(room.members);
+          room.game = new Arena(room.members, Math.random, room.map);
           this.resetReady(room);
         }
       }
@@ -97,6 +97,7 @@ export class Rooms {
   snapshot(room) {
     return {
       code: room.code,
+      map: room.map,
       countdown: room.countdown,
       members: room.members.map(({ id, name, ready }) => ({ id, name, ready })),
       game: room.game?.snapshot() ?? null,

@@ -4,6 +4,7 @@ services:
     name: king-of-the-hill
     runtime: node
     plan: free
+    region: frankfurt # close to players in Europe and Central Asia; cannot be changed later
     buildCommand: echo "nothing to build"
     startCommand: npm start
     healthCheckPath: /healthz

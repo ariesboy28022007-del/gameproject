@@ -10,7 +10,7 @@
   <body>
     <canvas id="arena" aria-label="Сетевая арена"></canvas>
     <header>
-      <a href="/">♛ KING OF THE HILL</a><span id="connection">СЕТЕВАЯ АРЕНА · V.11.3</span
+      <a href="/">♛ KING OF THE HILL</a><span id="connection">СЕТЕВАЯ АРЕНА · V.11.4</span
       ><button id="audio-open" aria-label="Настройки во время игры">⚙ Настройки</button
       ><button id="leave" hidden>Выйти из комнаты</button>
     </header>
@@ -24,6 +24,13 @@
           maxlength="20"
           placeholder="Странник"
           autocomplete="nickname" /></label
+      ><label
+        >Карта новой комнаты
+        <select id="map">
+          <option value="0">Изумрудные руины</option>
+          <option value="1">Ледяной предел — скользкие острова</option>
+          <option value="2">Пепельная цитадель — лава быстрее</option>
+        </select></label
       ><button id="create" class="primary">Создать комнату ↗</button>
       <div class="divider">или присоединиться</div>
       <label
@@ -35,7 +42,7 @@
       </p>
     </section>
     <section id="lobby" class="panel" hidden>
-      <div class="eyebrow">ИЗУМРУДНАЯ АРЕНА</div>
+      <div id="lobby-map" class="eyebrow">ИЗУМРУДНАЯ АРЕНА</div>
       <h1 id="room-code"></h1>
       <button id="copy">Скопировать приглашение</button>
       <p id="lobby-message"></p>

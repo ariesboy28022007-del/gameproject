@@ -8,7 +8,19 @@
 // corrected spot instead of jumping.
 import { stepMovement, STEP } from './arena.js';
 
-const MOVEMENT_FIELDS = ['x', 'y', 'vx', 'vy', 'w', 'h', 'ground', 'coyote', 'buffer', 'face'];
+const MOVEMENT_FIELDS = [
+  'x',
+  'y',
+  'vx',
+  'vy',
+  'w',
+  'h',
+  'ground',
+  'coyote',
+  'buffer',
+  'face',
+  'onIce',
+];
 const MAX_HISTORY = 240; // 4 seconds of inputs
 const SNAP_DISTANCE = 160; // larger corrections teleport instead of gliding
 const GLIDE_RATE = 14; // 1/s: how quickly a correction fades out

@@ -9,8 +9,8 @@ const members = [
 ];
 
 /** Plays a scripted input stream through a delayed "network" and checks the prediction. */
-function simulate({ script, delay, reconcileEvery = 3, ticks = 300 }) {
-  const g = new Arena(members, () => 0.3);
+function simulate({ script, delay, reconcileEvery = 3, ticks = 300, map = 0 }) {
+  const g = new Arena(members, () => 0.3, map);
   const predictor = new Predictor();
   const inFlight = []; // [deliverAtTick, input]
   let worst = 0;
@@ -90,4 +90,27 @@ test('a dead player is not predicted', () => {
   const predictor = new Predictor();
   predictor.reconcile({ alive: false }, []);
   assert.equal(predictor.position(), null);
+});
+
+test('prediction also matches the server on the icy map', () => {
+  const g = new Arena(members, () => 0.3, 1);
+  const ice = g.platforms.find(p => p.ice);
+  Object.assign(g.players[0], { x: ice.x + 10, y: ice.y - 48 });
+  const predictor = new Predictor();
+  predictor.reconcile({ ...g.snapshot().players[0] }, g.platforms);
+  let worst = 0;
+  for (let t = 0; t < 120; t++) {
+    const entry = predictor.tick(
+      { right: t < 30, left: t >= 30 && t < 60, jump: t === 80 },
+      g.platforms,
+    );
+    g.input('a', entry);
+    g.step();
+    if (t % 3 === 0) {
+      const before = predictor.position();
+      predictor.reconcile({ ...g.snapshot().players[0] }, g.platforms);
+      worst = Math.max(worst, Math.abs(predictor.position().x - before.x));
+    }
+  }
+  assert.ok(worst < 0.01, 'drift ' + worst);
 });

@@ -184,7 +184,11 @@ export function createServer({ trustProxy = process.env.TRUST_PROXY === '1' } = 
       if (!layout)
         layoutJson.set(
           game,
-          (layout = JSON.stringify({ type: 'layout', platforms: game.layout() })),
+          (layout = JSON.stringify({
+            type: 'layout',
+            theme: game.theme,
+            platforms: game.layout(),
+          })),
         );
       client.conn.send(layout);
       client.layoutFor = game;
