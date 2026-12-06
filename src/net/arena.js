@@ -1,5 +1,16 @@
 // Authoritative, dependency-free simulation; browser receives snapshots only.
 import { overlap, clamp } from '../util.js';
+import {
+  PHYSICS,
+  bodyHeight,
+  walkSpeed,
+  accelerate,
+  applyGravity,
+  updateJumpTimers,
+  startJump,
+} from '../physics.js';
+// While recently hit, steering is weak so knockback can really push a player off a small island.
+const HIT_STUN_CONTROL = 0.2;
 export const WIDTH = 2400,
   FLOOR = 3900,
   TOP = 360,
@@ -98,9 +109,11 @@ export class Arena {
       name: m.name,
       color: i,
       x: 100 + (i * (WIDTH - 230)) / Math.max(1, members.length - 1),
-      y: FLOOR - 48,
-      w: 28,
-      h: 48,
+      y: FLOOR - PHYSICS.height,
+      w: PHYSICS.width,
+      h: PHYSICS.height,
+      coyote: 0,
+      buffer: 0,
       vx: 0,
       vy: 0,
       hp: 100,
@@ -238,7 +251,7 @@ export class Arena {
         p.weapon = k.slot;
       }
       const oldBottom = p.y + p.h,
-        wanted = k.crouch ? 28 : 48;
+        wanted = bodyHeight(k.crouch);
       if (
         wanted <= p.h ||
         !this.platforms.some(b => !b.gone && overlap({ ...p, y: oldBottom - wanted, h: wanted }, b))
@@ -248,13 +261,16 @@ export class Arena {
       }
       const dir = Number(!!k.right) - Number(!!k.left);
       if (dir) p.face = dir;
-      p.vx += (dir * (k.crouch ? 145 : 285) - p.vx) * Math.min(1, dt * (p.ground ? 12 : 3));
-      if (k.jump && !prev.jump && p.ground) {
-        p.vy = -650;
-        p.ground = false;
-        this.emit('jump', p);
-      }
-      p.vy += 1550 * dt;
+      p.vx = accelerate(
+        p.vx,
+        dir,
+        walkSpeed(k.crouch),
+        (p.ground ? PHYSICS.groundAccel : PHYSICS.airAccel) * (p.immune > 0 ? HIT_STUN_CONTROL : 1),
+        dt,
+      );
+      updateJumpTimers(p, k.jump && !prev.jump, dt);
+      if (startJump(p)) this.emit('jump', p);
+      p.vy = applyGravity(p.vy, dt);
       movePlayer(p, this.platforms, dt);
       if (k.use && !prev.use) {
         const c = this.chests.find(

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Arena, createPlatforms, movePlayer, STEP, TOP, FLOOR } from '../src/net/arena.js';
 import { Rooms } from '../src/net/rooms.js';
+import { PHYSICS, applyGravity } from '../src/physics.js';
 import { createServer } from '../server.mjs';
 const members = Array.from({ length: 10 }, (_, i) => ({ id: 'p' + i, name: 'Player ' + i }));
 const game = () => new Arena(members.slice(0, 2), () => 0.3);
@@ -209,29 +210,34 @@ function jump(a, b, platforms) {
   const dir = Math.sign(b.x + b.w / 2 - a.x - a.w / 2) || 1;
   for (const fraction of a.id === 0
     ? [
-        Math.max(0, Math.min(1, (b.x - 100) / (a.w - 28))),
-        Math.max(0, Math.min(1, (b.x + b.w + 60) / (a.w - 28))),
+        Math.max(0, Math.min(1, (b.x - 100) / (a.w - PHYSICS.width))),
+        Math.max(0, Math.min(1, (b.x + b.w + 60) / (a.w - PHYSICS.width))),
       ]
     : [0, 0.25, 0.5, 0.75, 1])
-    for (const initial of [0, dir * 285])
+    for (const initial of [0, dir * PHYSICS.runSpeed])
       for (const delay of [0, 6, 12, 18]) {
         const p = {
-          x: a.x + (a.w - 28) * fraction,
-          y: a.y - 48,
-          w: 28,
-          h: 48,
+          x: a.x + (a.w - PHYSICS.width) * fraction,
+          y: a.y - PHYSICS.height,
+          w: PHYSICS.width,
+          h: PHYSICS.height,
           vx: initial,
-          vy: -650,
+          vy: PHYSICS.jumpVelocity,
           ground: false,
         };
         for (let frame = 0; frame < 65; frame++) {
-          const delta = b.x + b.w / 2 - p.x - 14;
+          const delta = b.x + b.w / 2 - p.x - PHYSICS.width / 2;
           const control = frame < delay ? 0 : Math.abs(delta) < 10 ? 0 : Math.sign(delta);
-          p.vx += (control * 285 - p.vx) * STEP * 3;
-          p.vy += 1550 * STEP;
+          p.vx += (control * PHYSICS.runSpeed - p.vx) * STEP * PHYSICS.airAccel;
+          p.vy = applyGravity(p.vy, STEP);
           movePlayer(p, platforms, STEP);
           if (p.ground) {
-            if (Math.abs(p.y + 48 - b.y) < 0.01 && p.x + 28 > b.x && p.x < b.x + b.w) return true;
+            if (
+              Math.abs(p.y + PHYSICS.height - b.y) < 0.01 &&
+              p.x + PHYSICS.width > b.x &&
+              p.x < b.x + b.w
+            )
+              return true;
             break;
           }
           if (p.y > a.y + 80) break;
@@ -268,18 +274,25 @@ test('every island and summit is reachable with solid collisions and steering', 
 });
 test('ceiling stops upward motion, side faces block movement, removed stones do not', () => {
   const ceiling = { x: 100, y: 100, w: 100, h: 22 };
-  const p = { x: 130, y: 130, w: 28, h: 48, vx: 0, vy: -650 };
+  const p = {
+    x: 130,
+    y: 130,
+    w: PHYSICS.width,
+    h: PHYSICS.height,
+    vx: 0,
+    vy: PHYSICS.jumpVelocity,
+  };
   movePlayer(p, [ceiling], 0.1);
   assert.equal(p.y, 122);
   assert.equal(p.vy, 0);
   assert.equal(p.ground, false);
   Object.assign(p, { x: 50, y: 105, vx: 900, vy: 0 });
   movePlayer(p, [ceiling], 0.1);
-  assert.equal(p.x, 72);
+  assert.equal(p.x, ceiling.x - PHYSICS.width);
   assert.equal(p.vx, 0);
-  Object.assign(p, { x: 130, y: 130, vx: 0, vy: -650 });
+  Object.assign(p, { x: 130, y: 130, vx: 0, vy: PHYSICS.jumpVelocity });
   movePlayer(p, [{ ...ceiling, gone: true }], 0.1);
-  assert.equal(p.y, 65);
+  assert.ok(Math.abs(p.y - (130 + PHYSICS.jumpVelocity * 0.1)) < 1e-9);
 });
 test('crouching player cannot stand up inside a solid ceiling', () => {
   const g = game(),

@@ -152,7 +152,7 @@ function reset() {
   drawn.clear();
   $('entry').hidden = false;
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.10.1';
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.10.2';
 }
 $('leave').onclick = async () => {
   try {

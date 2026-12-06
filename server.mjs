@@ -15,10 +15,12 @@ const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',
   '.js': 'text/javascript',
+  '.ttf': 'font/ttf',
 };
 // Only these files are ever served: the game itself, never tests or package files.
 const PUBLIC_FILES = /^\/(index\.html|online\.html|style\.css|online\.css)$/;
 const PUBLIC_MODULES = /^\/src\/[\w/-]+\.js$/;
+const PUBLIC_FONTS = /^\/fonts\/[\w-]+\.ttf$/;
 
 /** Error whose message is safe to show to the player. */
 class HttpError extends Error {
@@ -34,7 +36,12 @@ class HttpError extends Error {
  */
 export function resolvePublicFile(root, pathname, pathApi = path) {
   if (pathname === '/') pathname = '/index.html';
-  if (!PUBLIC_FILES.test(pathname) && !PUBLIC_MODULES.test(pathname)) return null;
+  if (
+    !PUBLIC_FILES.test(pathname) &&
+    !PUBLIC_MODULES.test(pathname) &&
+    !PUBLIC_FONTS.test(pathname)
+  )
+    return null;
   const file = pathApi.resolve(root, '.' + pathname);
   const relative = pathApi.relative(root, file);
   const escapes = relative === '' || relative.startsWith('..') || pathApi.isAbsolute(relative);

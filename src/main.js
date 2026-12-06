@@ -180,7 +180,6 @@ document.querySelector('.brand').onclick = e => {
 $('settings-top').onclick = openSettings;
 $('settings-game').onclick = openSettings;
 $('settings-paused').onclick = openSettings;
-$('controls-open').onclick = () => $('controls').showModal();
 $('pause-dialog').addEventListener('cancel', e => {
   e.preventDefault();
   resume();

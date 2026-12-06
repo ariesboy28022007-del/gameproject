@@ -1,3 +1,9 @@
+@font-face {
+  font-family: 'Russo One';
+  src: url('fonts/RussoOne-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
 }
@@ -88,8 +94,12 @@ button:disabled {
   border-radius: 16px;
 }
 .panel h1 {
-  font: 950 45px Arial;
-  letter-spacing: -2px;
+  font:
+    400 45px 'Russo One',
+    'Arial Black',
+    Arial,
+    sans-serif;
+  letter-spacing: 1px;
   margin: 12px 0 18px;
 }
 .panel p {

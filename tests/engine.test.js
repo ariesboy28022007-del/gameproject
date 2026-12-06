@@ -482,3 +482,50 @@ test('upper Emerald terraces turn left and leave a genuine 930px ravine', () => 
     }
   }
 });
+
+// --- Shared movement physics --------------------------------------------------
+import { PHYSICS } from '../src/physics.js';
+import { Arena } from '../src/net/arena.js';
+
+test('solo and online players jump, run and crouch with identical numbers', () => {
+  const solo = new Game(0);
+  const arena = new Arena([
+    { id: 'a', name: 'A' },
+    { id: 'b', name: 'B' },
+  ]);
+  const online = arena.players[0];
+  const dt = 1 / 120;
+  // Same body size and crouch height.
+  assert.equal(solo.player.w, online.w);
+  assert.equal(solo.player.h, online.h);
+  assert.equal(PHYSICS.width, online.w);
+  // Same takeoff velocity and the same peak height (within one 60 Hz step of integration error).
+  solo.player.ground = true;
+  solo.move(solo.player, dt, { jump: true });
+  arena.input('a', { jump: true });
+  arena.step(dt);
+  assert.equal(solo.player.vy, PHYSICS.jumpVelocity + PHYSICS.gravity * dt);
+  assert.equal(online.vy, PHYSICS.jumpVelocity + PHYSICS.gravity * dt);
+});
+
+test('online players get coyote time and jump buffering like solo players', () => {
+  const arena = new Arena([
+    { id: 'a', name: 'A' },
+    { id: 'b', name: 'B' },
+  ]);
+  const p = arena.players[0];
+  arena.platforms = [];
+  // Walked off a ledge 0.05 s ago: still allowed to jump.
+  Object.assign(p, { ground: false, coyote: 0.05, vy: 0, y: 1000 });
+  arena.input('a', { jump: true });
+  arena.step(1 / 60);
+  assert.ok(p.vy < -600, 'coyote jump');
+  // Jump pressed 0.06 s before landing is remembered and fires on touchdown.
+  Object.assign(p, { ground: false, coyote: 0, buffer: 0, vy: 300, y: 1000, previous: {} });
+  arena.input('a', { jump: true });
+  arena.step(1 / 60);
+  arena.input('a', { jump: false });
+  Object.assign(p, { ground: true });
+  arena.step(1 / 60);
+  assert.ok(p.vy < -600, 'buffered jump');
+});

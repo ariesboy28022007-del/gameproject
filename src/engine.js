@@ -1,6 +1,15 @@
 // Solo game simulation: physics, combat, hazards and win/lose rules. No DOM access.
 import { throwVine, vineMovement } from './vines.js';
 import { overlap } from './util.js';
+import {
+  PHYSICS,
+  bodyHeight,
+  walkSpeed,
+  accelerate,
+  applyGravity,
+  updateJumpTimers,
+  startJump,
+} from './physics.js';
 import { WORLD, THEMES, createLevel, actor } from './levels.js';
 export { WORLD, THEMES, createLevel, actor, overlap };
 
@@ -110,7 +119,7 @@ export class Game {
     a.swing = Math.max(0, a.swing - dt);
     const solid = this.level.platforms.filter(p => !p.disabled);
     const feet = a.y + a.h;
-    const desired = a.kind === 'snake' ? 22 : input.crouch ? 28 : 48;
+    const desired = a.kind === 'snake' ? 22 : bodyHeight(input.crouch);
     if (desired < a.h) {
       a.h = desired;
       a.y = feet - desired;
@@ -122,15 +131,8 @@ export class Game {
       a.y = feet - desired;
     }
     if (a.ground) a.lastWall = 0;
-    a.coyote = a.ground ? 0.1 : Math.max(0, a.coyote - dt);
-    a.buffer = input.jump ? 0.12 : Math.max(0, a.buffer - dt);
-    if (a.buffer > 0 && a.coyote > 0) {
-      a.vy = -740;
-      a.ground = false;
-      a.coyote = 0;
-      a.buffer = 0;
-      if (a === this.player) this.event('jump');
-    }
+    updateJumpTimers(a, input.jump, dt);
+    if (startJump(a) && a === this.player) this.event('jump');
     if (
       a.buffer > 0 &&
       a.wallSide &&
@@ -139,7 +141,7 @@ export class Game {
       a.weapon === 'pickaxe' &&
       !a.ground
     ) {
-      a.vy = -740;
+      a.vy = PHYSICS.jumpVelocity;
       a.kb = -a.wallSide * 400;
       a.vx = -a.wallSide * 220;
       a.lastWall = a.wallSide;
@@ -147,10 +149,16 @@ export class Game {
       a.wallSide = 0;
       this.event('jump');
     }
-    const speed = a.kind === 'snake' ? 95 : a.h === 28 ? 132 : 285;
+    const speed = a.kind === 'snake' ? 95 : walkSpeed(a.h === PHYSICS.crouchHeight);
     const target = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     if (target) a.dir = target;
-    a.vx += (target * speed - a.vx) * Math.min(1, dt * (a.ground ? (a.onIce ? 2.2 : 16) : 9));
+    a.vx = accelerate(
+      a.vx,
+      target,
+      speed,
+      a.ground ? (a.onIce ? PHYSICS.iceAccel : PHYSICS.groundAccel) : PHYSICS.airAccel,
+      dt,
+    );
     a.kb *= Math.exp(-5 * dt);
     a.walk += Math.abs(a.vx) * dt * 0.065;
     a.wallSide = 0;
@@ -169,7 +177,7 @@ export class Game {
       }
     if (a.wallSide && a.pickaxe && a.weapon === 'pickaxe' && a.vy > 90) a.vy = 90;
     a.x = Math.max(0, Math.min(WORLD.width - a.w, a.x));
-    a.vy = Math.min(1050, a.vy + 1500 * dt);
+    a.vy = applyGravity(a.vy, dt);
     a.y += a.vy * dt;
     a.ground = false;
     a.onIce = false;
