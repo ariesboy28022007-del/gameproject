@@ -393,6 +393,10 @@ export class Arena {
       if (alive[0]) this.emit('win', alive[0]);
     }
   }
+  /** Static island layout; sent once per match instead of inside every snapshot. */
+  layout() {
+    return this.platforms.map(({ id, x, y, w, h, top }) => ({ id, x, y, w, h, top: !!top }));
+  }
   snapshot() {
     return {
       events: this.events,
@@ -400,7 +404,10 @@ export class Arena {
       phase: this.phase,
       winner: this.winner,
       lava: this.lava,
-      platforms: this.platforms,
+      // Only the summit blocks ever change (cracking and falling), so only they are sent.
+      platformState: this.platforms
+        .filter(b => b.top)
+        .map(({ id, crack, gone, drop }) => ({ id, crack, gone, drop: Math.round(drop || 0) })),
       chests: this.chests,
       arrows: this.arrows,
       players: this.players.map(({ input, previous, lastInput, ...p }) => p),

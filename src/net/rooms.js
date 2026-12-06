@@ -4,7 +4,12 @@ import { Arena, STEP } from './arena.js';
 /** Rule violation whose message is meant to be shown to the player as-is. */
 export class GameError extends Error {
   playerFacing = true;
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
 }
+export const SESSION_EXPIRED = 'Подключение истекло. Войди в комнату снова.';
 
 export class Rooms {
   constructor() {
@@ -47,7 +52,7 @@ export class Rooms {
   }
   get(token) {
     const s = this.sessions.get(token);
-    if (!s) throw new GameError('Подключение истекло. Войди в комнату снова.');
+    if (!s) throw new GameError(SESSION_EXPIRED, 'expired');
     s.member.seen = Date.now();
     return s;
   }

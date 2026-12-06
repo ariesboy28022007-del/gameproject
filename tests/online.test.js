@@ -157,51 +157,6 @@ test('replay includes spectators and disconnected sessions expire', () => {
   assert.equal(r.sessions.size, 0);
   assert.equal(r.rooms.size, 0);
 });
-test('HTTP clients join one server, share SSE snapshot, move with validated input', async () => {
-  const { server, rooms } = createServer();
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`,
-    abort = new AbortController();
-  try {
-    const request = async (path, body, token) =>
-      (
-        await fetch(base + '/api/' + path, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          },
-          body: JSON.stringify(body),
-        })
-      ).json();
-    const a = await request('join', { create: true, name: 'A' }),
-      b = await request('join', { code: a.code, name: 'B' });
-    assert.equal(a.code, b.code);
-    const response = await fetch(base + '/api/events?token=' + a.token, { signal: abort.signal });
-    assert.match(response.headers.get('content-type'), /event-stream/);
-    const data = new TextDecoder().decode((await response.body.getReader().read()).value);
-    assert.ok(data.includes('"name":"B"'));
-    await request('action', { type: 'ready', ready: true }, a.token);
-    await request('action', { type: 'ready', ready: true }, b.token);
-    for (let i = 0; i < 182; i++) rooms.tick();
-    await request('action', { type: 'input', input: { right: true } }, a.token);
-    rooms.tick();
-    assert.ok(rooms.sessions.get(a.token).room.game.players[0].vx > 0);
-    const html = await fetch(base + '/online.html');
-    assert.equal(html.status, 200);
-    assert.equal((await fetch(base + '/package.json')).status, 404);
-    const forbidden = await fetch(base + '/api/join', {
-      method: 'POST',
-      headers: { Origin: 'https://other.example' },
-      body: '{}',
-    });
-    assert.equal(forbidden.status, 403);
-  } finally {
-    abort.abort();
-    server.closeAllConnections();
-    await new Promise(r => server.close(r));
-  }
-});
 test('server arrow damages opponent and is consumed', () => {
   const g = game();
   Object.assign(g.players[0], { x: 100, bow: true, weapon: 3, ammo: 2 });
@@ -398,10 +353,7 @@ test('malformed requests get a generic message, never internal error text', asyn
         status: 400,
         error: 'Некорректный запрос',
       });
-    assert.deepEqual(await post('/api/action', 'null'), {
-      status: 400,
-      error: 'Некорректный запрос',
-    });
+    assert.deepEqual(await post('/api/action', 'null'), { status: 404, error: 'Не найдено' });
     // Rule errors stay readable for the player.
     assert.deepEqual(await post('/api/join', JSON.stringify({ code: 'NOPE' })), {
       status: 400,

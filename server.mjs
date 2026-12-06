@@ -1,14 +1,20 @@
-// HTTP + SSE server: serves the static game files and the authoritative LAN arena API.
+// HTTP + WebSocket server: serves the static game files and runs the authoritative arena.
+//   POST /api/join  -> { id, token, code }       (create or enter a room)
+//   WS   /ws        -> client sends {type:'hello', token}, then {type:'ready'|'leave'|'input'};
+//                      server pushes {type:'layout'} once per match and {type:'state'} at 20 Hz.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { networkInterfaces } from 'node:os';
-import { Rooms } from './src/net/rooms.js';
+import { Rooms, SESSION_EXPIRED } from './src/net/rooms.js';
+import { acceptWebSocket } from './src/net/ws.js';
 
 const MAX_BODY_BYTES = 4096;
 const JOIN_LIMIT = { windowMs: 60_000, max: 25 };
-const MAX_SSE_BACKLOG = 256_000;
+const MAX_WS_PER_IP = 30;
+const MAX_MESSAGES_PER_SECOND = 120; // the client sends about 30 inputs per second
+const HELLO_TIMEOUT_MS = 5000;
 const TICK_MS = 1000 / 60;
 
 const MIME = {
@@ -21,6 +27,10 @@ const MIME = {
 const PUBLIC_FILES = /^\/(index\.html|online\.html|style\.css|online\.css)$/;
 const PUBLIC_MODULES = /^\/src\/[\w/-]+\.js$/;
 const PUBLIC_FONTS = /^\/fonts\/[\w-]+\.ttf$/;
+// No third-party code or requests; inline styles are used by a few elements.
+const CSP =
+  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+  "connect-src 'self' ws: wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /** Error whose message is safe to show to the player. */
 class HttpError extends Error {
@@ -48,6 +58,8 @@ export function resolvePublicFile(root, pathname, pathApi = path) {
   return escapes ? null : file;
 }
 
+const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+
 async function readJson(req) {
   let raw = '';
   for await (const chunk of req) {
@@ -60,17 +72,34 @@ async function readJson(req) {
   } catch {
     throw new HttpError(400, 'Некорректный запрос');
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data))
-    throw new HttpError(400, 'Некорректный запрос');
+  if (!isObject(data)) throw new HttpError(400, 'Некорректный запрос');
   return data;
 }
 
-export function createServer() {
+/**
+ * `trustProxy`: behind Render, Fly or nginx every request comes from the proxy, so the real
+ * client address is read from X-Forwarded-For. Leave it off when players connect directly.
+ */
+export function createServer({ trustProxy = process.env.TRUST_PROXY === '1' } = {}) {
   const root = path.resolve(import.meta.dirname);
   const rooms = new Rooms();
-  const streams = new Map(); // token -> open SSE response
+  const clients = new Map(); // token -> { conn, layoutFor }
+  const socketsPerIp = new Map();
   const joinLimits = new Map(); // ip -> { time, count }
+  const layoutJson = new WeakMap(); // Arena -> serialized layout
 
+  const clientIp = req =>
+    (trustProxy &&
+      String(req.headers['x-forwarded-for'] || '')
+        .split(',')[0]
+        .trim()) ||
+    req.socket.remoteAddress;
+  const sameOrigin = req => {
+    const origin = req.headers.origin;
+    return (
+      !origin || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`
+    );
+  };
   const send = (res, status, value) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(value));
@@ -88,50 +117,23 @@ export function createServer() {
       throw new HttpError(429, 'Слишком много подключений. Подожди минуту.');
   }
 
-  function openEventStream(req, res, url) {
-    const token = url.searchParams.get('token');
-    const { room } = rooms.get(token);
-    streams.get(token)?.end();
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.write(`data: ${JSON.stringify(rooms.snapshot(room))}\n\n`);
-    streams.set(token, res);
-    req.on('close', () => {
-      if (streams.get(token) === res) streams.delete(token);
-    });
-  }
-
   async function handleApi(req, res, url) {
-    const origin = req.headers.origin;
-    if (
-      origin &&
-      origin !== `http://${req.headers.host}` &&
-      origin !== `https://${req.headers.host}`
-    )
-      throw new HttpError(403, 'Недопустимый источник запроса');
-    if (url.pathname === '/api/events' && req.method === 'GET')
-      return openEventStream(req, res, url);
+    if (!sameOrigin(req)) throw new HttpError(403, 'Недопустимый источник запроса');
+    if (url.pathname !== '/api/join') throw new HttpError(404, 'Не найдено');
     if (req.method !== 'POST') throw new HttpError(405, 'Метод не поддерживается');
     const data = await readJson(req);
-    if (url.pathname === '/api/join') {
-      checkJoinRate(req.socket.remoteAddress);
-      return send(res, 200, rooms.join(data));
-    }
-    if (url.pathname === '/api/action') {
-      rooms.action(req.headers.authorization?.replace(/^Bearer /, ''), data);
-      return send(res, 200, { ok: true });
-    }
-    throw new HttpError(404, 'Не найдено');
+    checkJoinRate(clientIp(req));
+    return send(res, 200, rooms.join(data));
   }
 
   async function serveStatic(req, res, url) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405);
       return res.end();
+    }
+    if (url.pathname === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      return res.end('ok');
     }
     let pathname;
     try {
@@ -146,10 +148,12 @@ export function createServer() {
       return res.end('Not found');
     }
     const content = await readFile(file);
+    const type = MIME[path.extname(file)];
     res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file)],
+      'Content-Type': type,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      ...(type.startsWith('text/html') ? { 'Content-Security-Policy': CSP } : {}),
     });
     res.end(req.method === 'HEAD' ? undefined : content);
   }
@@ -170,7 +174,110 @@ export function createServer() {
     }
   });
 
-  // Fixed 60 Hz simulation; snapshots are pushed to every SSE client at 20 Hz.
+  // ---- WebSocket ---------------------------------------------------------------------------
+  function sendState(token, room, cache) {
+    const client = clients.get(token);
+    if (!client) return;
+    const game = room.game;
+    if (game && client.layoutFor !== game) {
+      let layout = layoutJson.get(game);
+      if (!layout)
+        layoutJson.set(
+          game,
+          (layout = JSON.stringify({ type: 'layout', platforms: game.layout() })),
+        );
+      client.conn.send(layout);
+      client.layoutFor = game;
+    }
+    let json = cache?.get(room);
+    if (!json) {
+      json = JSON.stringify({ type: 'state', ...rooms.snapshot(room) });
+      cache?.set(room, json);
+    }
+    client.conn.send(json);
+  }
+
+  /** Tells the player what went wrong; an expired session also ends the connection. */
+  function sendError(conn, message, code) {
+    conn.send(JSON.stringify({ type: 'error', code, message }));
+    if (code === 'expired') conn.close(4001, 'expired');
+  }
+
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url, 'http://localhost');
+    const ip = clientIp(req);
+    if (url.pathname !== '/ws' || !sameOrigin(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if ((socketsPerIp.get(ip) || 0) >= MAX_WS_PER_IP) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const conn = acceptWebSocket(req, socket, head, { maxPayload: MAX_BODY_BYTES });
+    if (!conn) return;
+    socketsPerIp.set(ip, (socketsPerIp.get(ip) || 0) + 1);
+    let token = null;
+    let windowStart = Date.now();
+    let count = 0;
+    const helloTimer = setTimeout(() => {
+      if (!token) conn.close(1008, 'hello expected');
+    }, HELLO_TIMEOUT_MS);
+
+    conn.onmessage = text => {
+      const now = Date.now();
+      if (now - windowStart > 1000) {
+        windowStart = now;
+        count = 0;
+      }
+      if (++count > MAX_MESSAGES_PER_SECOND) return conn.close(1008, 'too many messages');
+      let message;
+      try {
+        message = JSON.parse(text);
+      } catch {
+        return conn.close(1003, 'bad json');
+      }
+      if (!isObject(message)) return conn.close(1003, 'bad message');
+      try {
+        if (!token) {
+          if (message.type !== 'hello') return conn.close(1008, 'hello expected');
+          const session = rooms.get(message.token);
+          token = message.token;
+          clearTimeout(helloTimer);
+          clients.get(token)?.conn.close(4000, 'replaced'); // one live connection per player
+          clients.set(token, { conn, layoutFor: null });
+          sendState(token, session.room);
+          return;
+        }
+        rooms.action(token, message);
+        if (message.type === 'leave') conn.close(1000, 'left');
+      } catch (error) {
+        if (error.code === 'expired') sendError(conn, error.message, 'expired');
+        else sendError(conn, error.playerFacing ? error.message : 'Некорректный запрос');
+      }
+    };
+    conn.onclose = () => {
+      clearTimeout(helloTimer);
+      const left = (socketsPerIp.get(ip) || 1) - 1;
+      if (left > 0) socketsPerIp.set(ip, left);
+      else socketsPerIp.delete(ip);
+      if (token && clients.get(token)?.conn === conn) clients.delete(token);
+    };
+  });
+
+  function broadcastStates() {
+    const cache = new Map(); // one JSON string per room, shared by every player in it
+    for (const [token, client] of clients) {
+      const session = rooms.sessions.get(token);
+      if (session) sendState(token, session.room, cache);
+      else {
+        sendError(client.conn, SESSION_EXPIRED, 'expired');
+        clients.delete(token);
+      }
+    }
+  }
+
+  // Fixed 60 Hz simulation; states are pushed to every client at 20 Hz.
   let previous = performance.now();
   let accumulator = 0;
   let frames = 0;
@@ -182,30 +289,15 @@ export function createServer() {
       rooms.tick();
       accumulator -= 1 / 60;
     }
-    if (++frames % 3 === 0) broadcastSnapshots();
+    if (++frames % 3 === 0) broadcastStates();
     if (frames % 3600 === 0)
       for (const [ip, entry] of joinLimits)
         if (Date.now() - entry.time > JOIN_LIMIT.windowMs) joinLimits.delete(ip);
   }, TICK_MS);
 
-  function broadcastSnapshots() {
-    for (const [token, res] of streams) {
-      const session = rooms.sessions.get(token);
-      if (!session) {
-        res.end();
-        streams.delete(token);
-      } else if (res.writableLength > MAX_SSE_BACKLOG) {
-        res.destroy(); // slow client: drop it instead of buffering without limit
-        streams.delete(token);
-      } else {
-        res.write(`data: ${JSON.stringify(rooms.snapshot(session.room))}\n\n`);
-      }
-    }
-  }
-
   server.on('close', () => {
     clearInterval(clock);
-    for (const res of streams.values()) res.end();
+    for (const { conn } of clients.values()) conn.close(1001, 'server stopping');
   });
   return { server, rooms };
 }

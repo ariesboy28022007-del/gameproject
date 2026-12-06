@@ -6,13 +6,15 @@ const $ = id => document.getElementById(id),
   canvas = $('arena'),
   ctx = canvas.getContext('2d');
 let session = null,
-  stream = null,
+  ws = null,
+  layout = null,
+  reconnectTimer = 0,
+  latch = { jump: false, use: false, attack: false },
   snapshot = null,
   keys = {},
   selected = 1,
   mouse = null,
   bindings = normalizeBindings(),
-  pending = false,
   watch = 0,
   last = 0,
   scale = 1,
@@ -67,7 +69,6 @@ async function post(path, data) {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: {
       'Content-Type': 'application/json',
-      ...(session ? { Authorization: 'Bearer ' + session.token } : {}),
     },
     body: JSON.stringify(data),
   });
@@ -82,6 +83,61 @@ async function post(path, data) {
   if (!r.ok) throw Error(result.error || 'Ошибка сервера');
   return result;
 }
+// ---- Connection ---------------------------------------------------------------------------
+function sendMessage(message) {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+}
+function closeSocket() {
+  clearTimeout(reconnectTimer);
+  const old = ws;
+  ws = null;
+  old?.close();
+}
+/** Builds `g.platforms` from the once-per-match layout plus the summit blocks' live state. */
+function applyPlatformState(g) {
+  const live = new Map(g.platformState.map(b => [b.id, b]));
+  g.platforms = (layout || []).map(b => (live.has(b.id) ? { ...b, ...live.get(b.id) } : b));
+}
+function handleMessage(message) {
+  if (message.type === 'layout') layout = message.platforms;
+  else if (message.type === 'state') {
+    snapshot = message;
+    const g = snapshot.game,
+      alive = g?.players.filter(p => p.alive) || [],
+      me = g?.players.find(p => p.id === session.id);
+    if (g) applyPlatformState(g);
+    arenaAudio.consume(g, me?.alive ? me : alive[watch % Math.max(1, alive.length)]);
+    lastMessage = performance.now();
+    connected = true;
+    $('connection').textContent = 'КОМНАТА ' + session.code;
+    error('');
+    updateUI();
+  } else if (message.type === 'error') {
+    if (message.code === 'expired') {
+      reset();
+      error(message.message);
+    } else error(message.message);
+  }
+}
+function openSocket() {
+  clearTimeout(reconnectTimer);
+  const socket = new WebSocket(
+    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
+  );
+  ws = socket;
+  socket.onopen = () => socket.send(JSON.stringify({ type: 'hello', token: session.token }));
+  socket.onmessage = e => ws === socket && handleMessage(JSON.parse(e.data));
+  socket.onclose = () => {
+    if (ws !== socket || !session) return; // closed on purpose (leave / replaced)
+    connected = false;
+    keys = {};
+    arenaAudio.reset();
+    audio.setActive(false);
+    $('connection').textContent = 'ПЕРЕПОДКЛЮЧЕНИЕ…';
+    error('Связь с сервером прервана. При долгом отключении игрок выбывает.');
+    reconnectTimer = setTimeout(openSocket, 1000);
+  };
+}
 async function join(create) {
   audio.unlock();
   $('join').disabled = $('create').disabled = true;
@@ -93,27 +149,7 @@ async function join(create) {
     error('');
     $('entry').hidden = true;
     $('leave').hidden = false;
-    stream = new EventSource('/api/events?token=' + encodeURIComponent(session.token));
-    stream.onmessage = e => {
-      snapshot = JSON.parse(e.data);
-      const g = snapshot.game,
-        alive = g?.players.filter(p => p.alive) || [],
-        me = g?.players.find(p => p.id === session.id);
-      arenaAudio.consume(g, me?.alive ? me : alive[watch % Math.max(1, alive.length)]);
-      lastMessage = performance.now();
-      connected = true;
-      $('connection').textContent = 'КОМНАТА ' + session.code;
-      error('');
-      updateUI();
-    };
-    stream.onerror = () => {
-      connected = false;
-      keys = {};
-      arenaAudio.reset();
-      audio.setActive(false);
-      $('connection').textContent = 'ПЕРЕПОДКЛЮЧЕНИЕ…';
-      error('Связь с сервером прервана. При долгом отключении игрок выбывает.');
-    };
+    openSocket();
   } catch (e) {
     error(e.message);
   } finally {
@@ -124,7 +160,7 @@ $('create').onclick = () => join(true);
 $('join').onclick = () => join(false);
 $('ready').onclick = async () => {
   try {
-    await post('action', {
+    sendMessage({
       type: 'ready',
       ready: !snapshot.members.find(p => p.id === session.id)?.ready,
     });
@@ -145,20 +181,18 @@ $('copy').onclick = async () => {
 function reset() {
   arenaAudio.reset();
   audio.setActive(false);
-  stream?.close();
-  stream = null;
+  closeSocket();
+  layout = null;
   session = null;
   snapshot = null;
   keys = {};
   drawn.clear();
   $('entry').hidden = false;
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.10.3';
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.0';
 }
-$('leave').onclick = async () => {
-  try {
-    await post('action', { type: 'leave' });
-  } catch {}
+$('leave').onclick = () => {
+  sendMessage({ type: 'leave' });
   reset();
 };
 function updateUI() {
@@ -233,13 +267,19 @@ addEventListener('keydown', e => {
   }
   if (controlCodes.has(e.code)) {
     e.preventDefault();
+    if (e.code === bindings.jump) latch.jump = true;
+    if (e.code === bindings.use) latch.use = true;
+    if (e.code === 'KeyJ') latch.attack = true;
     keys[e.code] = true;
     if (e.code.startsWith('Digit')) selected = +e.code.slice(-1);
   }
 });
 addEventListener('keyup', e => delete keys[e.code]);
 canvas.addEventListener('pointerdown', e => {
-  if (e.button === 0) keys.Mouse = true;
+  if (e.button === 0) {
+    keys.Mouse = true;
+    latch.attack = true;
+  }
 });
 addEventListener('pointerup', () => delete keys.Mouse);
 addEventListener('blur', () => {
@@ -252,39 +292,34 @@ document.addEventListener('visibilitychange', () => {
 });
 canvas.addEventListener('pointermove', e => (mouse = { x: e.clientX, y: e.clientY }));
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-// Sequential input requests avoid out-of-order releases; heartbeat also keeps spectators connected.
-setInterval(async () => {
-  if (!session || pending) return;
-  pending = true;
-  try {
-    const p = snapshot?.game?.players.find(p => p.id === session.id),
-      d = drawn.get(session.id) || p;
-    await post('action', {
-      type: 'input',
-      input: {
-        ...movementInput(keys, bindings),
-        attack: !!(keys.KeyJ || keys.Mouse),
-        slot: selected,
-        aim:
-          mouse && d
-            ? Math.atan2(
-                mouse.y / scale + camera.y - d.y - (p?.h || 48) * 0.4,
-                mouse.x / scale + camera.x - d.x - 14,
-              )
-            : null,
-      },
-    });
-  } catch (e) {
-    // Keep held keys on a network hiccup; the server already neutralises input older than 1 s.
-    if (e.message.includes('истекло')) {
-      keys = {};
-      reset();
-      error(e.message);
-    } else error('Нет связи с сервером.');
-  } finally {
-    pending = false;
-  }
-}, 50);
+// Input goes out about 30 times a second over the WebSocket; it doubles as the heartbeat that
+// keeps lobby players and spectators connected. Taps shorter than one interval are latched so a
+// quick jump or hit is never lost between two samples.
+const INPUT_INTERVAL_MS = 33;
+setInterval(() => {
+  if (!session) return;
+  const p = snapshot?.game?.players.find(p => p.id === session.id),
+    d = drawn.get(session.id) || p;
+  const move = movementInput(keys, bindings);
+  sendMessage({
+    type: 'input',
+    input: {
+      ...move,
+      jump: move.jump || latch.jump,
+      use: move.use || latch.use,
+      attack: !!(keys.KeyJ || keys.Mouse) || latch.attack,
+      slot: selected,
+      aim:
+        mouse && d
+          ? Math.atan2(
+              mouse.y / scale + camera.y - d.y - (p?.h || 48) * 0.4,
+              mouse.x / scale + camera.x - d.x - 14,
+            )
+          : null,
+    },
+  });
+  latch = { jump: false, use: false, attack: false };
+}, INPUT_INTERVAL_MS);
 function resize() {
   width = innerWidth;
   height = innerHeight;

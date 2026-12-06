@@ -1,0 +1,14 @@
+# Render Blueprint: one click deploy of the whole game (static files + WebSocket server).
+services:
+  - type: web
+    name: king-of-the-hill
+    runtime: node
+    plan: free
+    buildCommand: echo "nothing to build"
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: TRUST_PROXY
+        value: '1'
