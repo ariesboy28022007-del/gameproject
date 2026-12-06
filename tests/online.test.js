@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Arena, createPlatforms, movePlayer, STEP, TOP, FLOOR } from '../src/net/arena.js';
+import {
+  Arena,
+  createPlatforms,
+  movePlayer,
+  STEP,
+  TOP,
+  FLOOR,
+  ROW_STEP,
+} from '../src/net/arena.js';
 import { Rooms } from '../src/net/rooms.js';
 import { PHYSICS, applyGravity } from '../src/physics.js';
 import { createServer } from '../server.mjs';
@@ -206,6 +214,7 @@ test('server arrow damages opponent and is consumed', () => {
   assert.equal(g.arrows.length, 0);
 });
 
+const JUMP_HEIGHT = PHYSICS.jumpVelocity ** 2 / (2 * PHYSICS.gravity);
 function jump(a, b, platforms) {
   const dir = Math.sign(b.x + b.w / 2 - a.x - a.w / 2) || 1;
   for (const fraction of a.id === 0
@@ -225,7 +234,7 @@ function jump(a, b, platforms) {
           vy: PHYSICS.jumpVelocity,
           ground: false,
         };
-        for (let frame = 0; frame < 65; frame++) {
+        for (let frame = 0; frame < 90; frame++) {
           const delta = b.x + b.w / 2 - p.x - PHYSICS.width / 2;
           const control = frame < delay ? 0 : Math.abs(delta) < 10 ? 0 : Math.sign(delta);
           p.vx += (control * PHYSICS.runSpeed - p.vx) * STEP * PHYSICS.airAccel;
@@ -253,7 +262,8 @@ test('every island and summit is reachable with solid collisions and steering', 
     edges.set(a.id, []);
     for (const b of platforms) {
       const dy = a.y - b.y;
-      if (dy < 0 || dy > 131 || a === b || a.x + a.w + 240 < b.x || b.x + b.w + 240 < a.x) continue;
+      if (dy < 0 || dy > JUMP_HEIGHT || a === b || a.x + a.w + 330 < b.x || b.x + b.w + 330 < a.x)
+        continue;
       if (jump(a, b, platforms)) edges.get(a.id).push(b.id);
     }
   }
@@ -298,15 +308,15 @@ test('crouching player cannot stand up inside a solid ceiling', () => {
   const g = game(),
     p = g.players[0];
   g.platforms = [
-    { id: 0, x: 0, y: 3900, w: 2400, h: 80 },
-    { id: 1, x: 50, y: 3840, w: 150, h: 25 },
+    { id: 0, x: 0, y: FLOOR, w: 2400, h: 80 },
+    { id: 1, x: 50, y: FLOOR - 60, w: 150, h: 25 },
   ];
   g.chests = [];
-  Object.assign(p, { x: 100, y: 3872, h: 28 });
+  Object.assign(p, { x: 100, y: FLOOR - 28, h: 28 });
   g.input(p.id, {});
   run(g);
   assert.equal(p.h, 28);
-  assert.equal(p.y + p.h, 3900);
+  assert.equal(p.y + p.h, FLOOR);
   p.x = 250;
   run(g);
   assert.equal(p.h, 48);
@@ -411,4 +421,11 @@ test('join name falls back to the default when it is not a usable string', () =>
   }
   const { token } = rooms.join({ create: true, name: '  Алиса  ' });
   assert.equal(rooms.sessions.get(token).member.name, 'Алиса');
+});
+
+test('map scale fits the shared jump: rows are easy to climb but no row can be skipped', () => {
+  const jumpHeight = JUMP_HEIGHT;
+  const worstRowGap = ROW_STEP + 9; // islands are staggered by up to 9 px vertically
+  assert.ok(worstRowGap <= jumpHeight * 0.8, `rows too tall for a ${jumpHeight} px jump`);
+  assert.ok(2 * ROW_STEP - 9 > jumpHeight, `a ${jumpHeight} px jump could skip a whole row`);
 });

@@ -11,10 +11,19 @@ import {
 } from '../physics.js';
 // While recently hit, steering is weak so knockback can really push a player off a small island.
 const HIT_STUN_CONTROL = 0.2;
+// Map scale is tied to the jump in physics.js: a row must be reachable with a comfortable margin
+// (ROW_STEP well under the jump height) while skipping a whole row stays impossible
+// (2 * ROW_STEP above the jump height). tests/online.test.js enforces both.
+export const ROW_STEP = 120; // vertical distance between island rows
+export const COLUMN_STEP = 180; // sideways shift between neighbouring rows
+const ROWS = 35;
 export const WIDTH = 2400,
-  FLOOR = 3900,
   TOP = 360,
+  FLOOR = TOP + (ROWS + 1) * ROW_STEP,
   STEP = 1 / 60;
+// The lava used to be tuned for 98 px rows; keep the same pace per row on the taller map.
+const LAVA_SCALE = ROW_STEP / 98;
+const EDGE_MARGIN = 70; // keeps the widest island fully inside the map
 export function createPlatforms() {
   const out = [{ id: 0, x: 0, y: FLOOR, w: WIDTH, h: 80 }];
   const add = (cx, y, w, extra = {}) => {
@@ -27,31 +36,32 @@ export function createPlatforms() {
   // Six approaches funnel into a single stepping stone, then fork again.
   // Grid spacing leaves actual air beside every solid underside.
   let routes = [220, 640, 1060, 1480, 1900, 2180];
-  for (let row = 1; row <= 35; row++) {
+  for (let row = 1; row <= ROWS; row++) {
     if (row === 13) routes = [1060, 1060];
     if (row === 23) routes = [1060, 1060];
     routes = routes.map((x, i) => {
-      if (row <= 3) return x + (row % 2 ? -140 : 140);
+      if (row <= 3) return x + (row % 2 ? -COLUMN_STEP : COLUMN_STEP);
       if (row <= 12) {
-        const target = row % 2 ? 920 : 1060;
-        return x + Math.sign(target - x) * Math.min(140, Math.abs(target - x));
+        const target = row % 2 ? 1060 - COLUMN_STEP : 1060;
+        return x + Math.sign(target - x) * Math.min(COLUMN_STEP, Math.abs(target - x));
       }
-      if (row <= 17) return x + (i === 0 ? -140 : 140);
+      if (row <= 17) return x + (i === 0 ? -COLUMN_STEP : COLUMN_STEP);
       if (row <= 22) {
-        const target = row % 2 ? 920 : 1060;
-        return x + Math.sign(target - x) * Math.min(140, Math.abs(target - x));
+        const target = row % 2 ? 1060 - COLUMN_STEP : 1060;
+        return x + Math.sign(target - x) * Math.min(COLUMN_STEP, Math.abs(target - x));
       }
-      if (row <= 27) return x + (i === 0 ? -140 : 140);
+      if (row <= 27) return x + (i === 0 ? -COLUMN_STEP : COLUMN_STEP);
       if (row <= 32) {
-        const target = row % 2 ? 920 : 1060;
-        return x + Math.sign(target - x) * Math.min(140, Math.abs(target - x));
+        const target = row % 2 ? 1060 - COLUMN_STEP : 1060;
+        return x + Math.sign(target - x) * Math.min(COLUMN_STEP, Math.abs(target - x));
       }
-      return x + (row % 2 ? 140 : -140);
+      return x + (row % 2 ? COLUMN_STEP : -COLUMN_STEP);
     });
+    routes = routes.map(x => clamp(x, EDGE_MARGIN, WIDTH - EDGE_MARGIN));
     for (const x of new Set(routes)) {
       const offset =
-        row === 12 || row === 22 || row >= 33 ? 0 : ((Math.round(x / 140) % 3) - 1) * 9;
-      add(x, FLOOR - row * 98 + offset, [88, 104, 120][row % 3], {
+        row === 12 || row === 22 || row >= 33 ? 0 : ((Math.round(x / COLUMN_STEP) % 3) - 1) * 9;
+      add(x, FLOOR - row * ROW_STEP + offset, [88, 104, 120][row % 3], {
         row,
         choke: row === 12 || row === 22,
       });
@@ -161,7 +171,9 @@ export class Arena {
         !p.crack &&
         p.y < this.lava - 45 &&
         !this.chests.some(c => c.platform === p.id) &&
-        (first ? p.row === 2 : alive.some(a => p.y >= a.y - 340 && p.y <= a.y + a.h + 100)),
+        (first
+          ? p.row === 2
+          : alive.some(a => p.y >= a.y - 3.5 * ROW_STEP && p.y <= a.y + a.h + 100)),
     );
     const count = Math.min(
       candidates.length,
@@ -212,7 +224,10 @@ export class Arena {
     this.events = this.events.filter(e => this.time - e.time < 2);
     // 12 seconds to find footing, then an accelerating ascent of about three minutes.
     if (this.time > 12)
-      this.lava = Math.max(TOP + 65, this.lava - (13 + Math.min(15, (this.time - 12) * 0.08)) * dt);
+      this.lava = Math.max(
+        TOP + 65,
+        this.lava - (13 + Math.min(15, (this.time - 12) * 0.08)) * LAVA_SCALE * dt,
+      );
     if (this.lava <= TOP + 65) {
       this.collapse -= dt;
       if (this.collapse <= 0) {

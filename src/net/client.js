@@ -1,6 +1,7 @@
 import { GameAudio, ArenaAudio } from '../audio.js';
 import { Renderer } from '../render.js';
 import { normalizeBindings, movementInput, LABELS } from '../controls.js';
+import { WIDTH, FLOOR } from './arena.js';
 const $ = id => document.getElementById(id),
   canvas = $('arena'),
   ctx = canvas.getContext('2d');
@@ -152,7 +153,7 @@ function reset() {
   drawn.clear();
   $('entry').hidden = false;
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.10.2';
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.10.3';
 }
 $('leave').onclick = async () => {
   try {
@@ -360,10 +361,11 @@ function render(now) {
     if (target) {
       const d = drawn.get(target.id);
       camera.x +=
-        (Math.max(0, Math.min(2400 - width / scale, d.x - width / scale / 2)) - camera.x) *
+        (Math.max(0, Math.min(WIDTH - width / scale, d.x - width / scale / 2)) - camera.x) *
         Math.min(1, dt * 8);
       camera.y +=
-        (Math.max(20, Math.min(4100 - height / scale, d.y - (height / scale) * 0.55)) - camera.y) *
+        (Math.max(20, Math.min(FLOOR + 200 - height / scale, d.y - (height / scale) * 0.55)) -
+          camera.y) *
         Math.min(1, dt * 8);
     }
     ctx.save();
@@ -452,8 +454,8 @@ function render(now) {
       ctx.stroke();
     }
     const lavaTop = g.lava;
-    rect(0, lavaTop, 2400, 4300 - lavaTop, '#d65027');
-    rect(0, lavaTop, 2400, 10, '#ffd481');
+    rect(0, lavaTop, WIDTH, FLOOR + 400 - lavaTop, '#d65027');
+    rect(0, lavaTop, WIDTH, 10, '#ffd481');
     for (let i = 0; i < 40; i++)
       rect(
         i * 65 + Math.sin(now * 0.002 + i) * 15,
