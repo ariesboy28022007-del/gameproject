@@ -2,14 +2,15 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>King of the Hill — Сетевая арена</title>
     <link rel="stylesheet" href="online.css" />
+    <link rel="stylesheet" href="touch.css" />
   </head>
   <body>
     <canvas id="arena" aria-label="Сетевая арена"></canvas>
     <header>
-      <a href="/">♛ KING OF THE HILL</a><span id="connection">СЕТЕВАЯ АРЕНА · V.11.0</span
+      <a href="/">♛ KING OF THE HILL</a><span id="connection">СЕТЕВАЯ АРЕНА · V.11.1</span
       ><button id="audio-open" aria-label="Настройки во время игры">⚙ Настройки</button
       ><button id="leave" hidden>Выйти из комнаты</button>
     </header>
@@ -46,6 +47,7 @@
       </p>
     </section>
     <section id="match" hidden>
+      <div id="rotate">↻ Поверни телефон горизонтально</div>
       <div class="match-top"><strong id="round-status"></strong><span id="alive"></span></div>
       <div id="spectator" hidden>
         <b>НАБЛЮДЕНИЕ</b><span id="watch-name"></span><button id="prev">←</button
@@ -72,7 +74,22 @@
         ><label
           >Фоновая музыка<input id="music-volume" type="range" min="0" max="100" value="18"
         /></label>
-        <p>0 — выключить. Настройки общие с одиночным режимом.</p>
+        <h3>Управление</h3>
+        <p>
+          Нажми на клавишу, чтобы заменить её стрелкой (E — на H). Повторное нажатие возвращает
+          исходную. На телефоне играй кнопками на экране: ◀ ▶ — ход, ▼ — присесть, ▲ — прыжок, ⚔ —
+          удар, «Сундук» — открыть; коснись экрана, чтобы прицелиться и ударить.
+        </p>
+        <div class="key-grid">
+          <button type="button" class="binding" data-bind="jump">W</button><span>Прыжок</span
+          ><button type="button" class="binding" data-bind="left">A</button><span>Влево</span
+          ><button type="button" class="binding" data-bind="right">D</button><span>Вправо</span
+          ><button type="button" class="binding" data-bind="crouch">S</button><span>Присесть</span
+          ><button type="button" class="binding" data-bind="use">E</button
+          ><span>Открыть сундук</span><kbd>J / ЛКМ</kbd><span>Удар / выстрел</span
+          ><kbd>1 · 2 · 3</kbd><span>Кулаки / меч / лук</span>
+        </div>
+        <p>0 в ползунках — выключить звук. Настройки общие с одиночным режимом.</p>
         <p>Онлайн-матч продолжается, пока открыто это окно.</p>
         <button>Готово</button>
       </form>

@@ -2,6 +2,7 @@ import { GameAudio } from './audio.js';
 import { normalizeBindings, toggleBinding, movementInput, LABELS } from './controls.js';
 import { Game, THEMES, WORLD } from './engine.js';
 import { Renderer } from './render.js';
+import { mountTouchControls, prefersTouch } from './touch.js';
 const $ = id => document.getElementById(id),
   canvas = $('scene'),
   renderer = new Renderer(canvas);
@@ -66,6 +67,19 @@ for (const el of document.querySelectorAll('[data-bind]'))
     updateHints();
   };
 updateHints();
+// Touch devices get on-screen buttons and a closer camera; hybrids switch on at the first touch.
+const touch = mountTouchControls();
+function enableTouch() {
+  document.body.classList.add('touch');
+  renderer.compact = true;
+  renderer.resize();
+}
+if (prefersTouch()) enableTouch();
+window.addEventListener(
+  'pointerdown',
+  e => e.pointerType === 'touch' && !document.body.classList.contains('touch') && enableTouch(),
+  { capture: true },
+);
 function sound(type) {
   audio.play(type);
 }
@@ -127,6 +141,7 @@ function pause() {
   state = 'paused';
   audio.setActive(false);
   keys = {};
+  touch.releaseAll();
   $('pause-dialog').showModal();
 }
 let settingsPausedGame = false;
@@ -235,16 +250,30 @@ window.addEventListener('keydown', e => {
   keys[e.code] = true;
 });
 window.addEventListener('keyup', e => delete keys[e.code]);
+let canvasPointer = null;
 canvas.addEventListener('pointerdown', e => {
-  if (e.button === 0 && state === 'playing') keys.Mouse = true;
+  if (e.button !== 0 || state !== 'playing') return;
+  canvasPointer = e.pointerId;
+  const r = canvas.getBoundingClientRect();
+  pointer = { x: e.clientX - r.left, y: e.clientY - r.top }; // a tap aims at that spot
+  keys.Mouse = true;
 });
 window.addEventListener('pointermove', e => {
   const r = canvas.getBoundingClientRect();
   pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
 });
-window.addEventListener('pointerup', () => delete keys.Mouse);
+window.addEventListener('pointerup', e => {
+  if (e.pointerId !== canvasPointer) return;
+  canvasPointer = null;
+  delete keys.Mouse;
+});
+window.addEventListener('pointercancel', () => {
+  canvasPointer = null;
+  delete keys.Mouse;
+});
 window.addEventListener('blur', () => {
   keys = {};
+  touch.releaseAll();
   pause();
 });
 document.addEventListener('visibilitychange', () => {
@@ -281,26 +310,27 @@ function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (state === 'playing') {
+    const held = { ...keys, ...touch.keys(settings.bindings) };
     accumulator += dt;
     while (accumulator >= 1 / 120) {
       game.step(1 / 120, {
-        ...movementInput(keys, settings.bindings),
-        attack: keys.KeyJ || keys.Mouse,
+        ...movementInput(held, settings.bindings),
+        attack: held.KeyJ || held.Mouse,
         aim: pointer
           ? {
               x: pointer.x / renderer.scale + renderer.camera.x,
               y: pointer.y / renderer.scale + renderer.camera.y,
             }
           : null,
-        slot: keys.Digit1
+        slot: held.Digit1
           ? 1
-          : keys.Digit2
+          : held.Digit2
             ? 2
-            : keys.Digit3
+            : held.Digit3
               ? 3
-              : keys.Digit4
+              : held.Digit4
                 ? 4
-                : keys.Digit5
+                : held.Digit5
                   ? 5
                   : 0,
       });

@@ -1,6 +1,7 @@
 import { GameAudio, ArenaAudio } from '../audio.js';
 import { Renderer } from '../render.js';
-import { normalizeBindings, movementInput, LABELS } from '../controls.js';
+import { normalizeBindings, toggleBinding, movementInput, LABELS } from '../controls.js';
+import { mountTouchControls, prefersTouch } from '../touch.js';
 import { WIDTH, FLOOR } from './arena.js';
 const $ = id => document.getElementById(id),
   canvas = $('arena'),
@@ -55,8 +56,44 @@ $('audio-open').onclick = () => {
   $('audio-settings').showModal();
 };
 $('code').value = new URLSearchParams(location.search).get('room') || '';
-$('help').textContent =
-  `${LABELS[bindings.left]} / ${LABELS[bindings.right]} — движение · ${LABELS[bindings.jump]} — прыжок · ${LABELS[bindings.crouch]} — присесть · ${LABELS[bindings.use]} — сундук`;
+// Key bindings: the settings dialog flips each action between its two keys.
+function updateBindingUI() {
+  $('help').textContent =
+    `${LABELS[bindings.left]} / ${LABELS[bindings.right]} — движение · ${LABELS[bindings.jump]} — прыжок · ${LABELS[bindings.crouch]} — присесть · ${LABELS[bindings.use]} — сундук`;
+  for (const el of document.querySelectorAll('[data-bind]')) {
+    el.textContent = LABELS[bindings[el.dataset.bind]] + ' ⇄';
+    el.setAttribute('aria-label', `Сменить клавишу: ${LABELS[bindings[el.dataset.bind]]}`);
+  }
+}
+for (const el of document.querySelectorAll('[data-bind]'))
+  el.onclick = () => {
+    bindings = toggleBinding(bindings, el.dataset.bind);
+    keys = {};
+    try {
+      const s = JSON.parse(localStorage.getItem('koth-settings') || '{}');
+      localStorage.setItem('koth-settings', JSON.stringify({ ...s, bindings }));
+    } catch {}
+    updateBindingUI();
+  };
+updateBindingUI();
+// Touch devices get on-screen buttons and a bigger view; hybrids switch on at the first touch.
+const touch = mountTouchControls({
+  onPress: action => {
+    if (action === 'jump') latch.jump = true;
+    if (action === 'use') latch.use = true;
+    if (action === 'attack') latch.attack = true;
+  },
+});
+function enableTouch() {
+  document.body.classList.add('touch');
+  resize();
+}
+if (prefersTouch()) document.body.classList.add('touch');
+addEventListener(
+  'pointerdown',
+  e => e.pointerType === 'touch' && !document.body.classList.contains('touch') && enableTouch(),
+  { capture: true },
+);
 function error(message) {
   $('error').textContent = message;
   $('error').hidden = !message;
@@ -189,7 +226,9 @@ function reset() {
   drawn.clear();
   $('entry').hidden = false;
   $('lobby').hidden = $('match').hidden = $('leave').hidden = true;
-  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.0';
+  document.body.classList.remove('playing');
+  touch.releaseAll();
+  $('connection').textContent = 'СЕТЕВАЯ АРЕНА · V.11.1';
 }
 $('leave').onclick = () => {
   sendMessage({ type: 'leave' });
@@ -207,6 +246,7 @@ function updateUI() {
   roundTime = g?.time ?? -1;
   $('lobby').hidden = running;
   $('match').hidden = !running;
+  document.body.classList.toggle('playing', running);
   $('room-code').textContent = 'Комната ' + s.code;
   if (!running) {
     const winner = g?.players.find(p => p.id === g.winner);
@@ -258,14 +298,15 @@ $('prev').onclick = () => (watch = Math.max(0, watch - 1));
 $('next').onclick = () => watch++;
 for (const b of document.querySelectorAll('[data-slot]'))
   b.onclick = () => (selected = +b.dataset.slot);
-const controlCodes = new Set([...Object.values(bindings), 'KeyJ', 'Digit1', 'Digit2', 'Digit3']);
+const isControlKey = code =>
+  Object.values(bindings).includes(code) || ['KeyJ', 'Digit1', 'Digit2', 'Digit3'].includes(code);
 addEventListener('keydown', e => {
   if ($('audio-settings').open || snapshot?.game?.phase !== 'running') return;
   if (e.code === 'Escape') {
     $('leave').focus();
     return;
   }
-  if (controlCodes.has(e.code)) {
+  if (isControlKey(e.code)) {
     e.preventDefault();
     if (e.code === bindings.jump) latch.jump = true;
     if (e.code === bindings.use) latch.use = true;
@@ -275,20 +316,36 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keyup', e => delete keys[e.code]);
+// A touch on the arena aims at that spot and strikes, like a mouse click.
+let canvasPointer = null;
 canvas.addEventListener('pointerdown', e => {
   if (e.button === 0) {
+    canvasPointer = e.pointerId;
+    mouse = { x: e.clientX, y: e.clientY };
     keys.Mouse = true;
     latch.attack = true;
   }
 });
-addEventListener('pointerup', () => delete keys.Mouse);
+addEventListener('pointerup', e => {
+  if (e.pointerId !== canvasPointer) return;
+  canvasPointer = null;
+  delete keys.Mouse;
+});
+addEventListener('pointercancel', () => {
+  canvasPointer = null;
+  delete keys.Mouse;
+});
 addEventListener('blur', () => {
   keys = {};
   mouse = null;
+  touch.releaseAll();
 });
 document.addEventListener('visibilitychange', () => {
   audio.setVisible(!document.hidden);
-  if (document.hidden) keys = {};
+  if (document.hidden) {
+    keys = {};
+    touch.releaseAll();
+  }
 });
 canvas.addEventListener('pointermove', e => (mouse = { x: e.clientX, y: e.clientY }));
 canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -300,14 +357,15 @@ setInterval(() => {
   if (!session) return;
   const p = snapshot?.game?.players.find(p => p.id === session.id),
     d = drawn.get(session.id) || p;
-  const move = movementInput(keys, bindings);
+  const held = { ...keys, ...touch.keys(bindings) };
+  const move = movementInput(held, bindings);
   sendMessage({
     type: 'input',
     input: {
       ...move,
       jump: move.jump || latch.jump,
       use: move.use || latch.use,
-      attack: !!(keys.KeyJ || keys.Mouse) || latch.attack,
+      attack: !!(held.KeyJ || held.Mouse) || latch.attack,
       slot: selected,
       aim:
         mouse && d
@@ -327,7 +385,9 @@ function resize() {
   canvas.width = width * dpr;
   canvas.height = height * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  scale = Math.min(width / 1350, height / 850);
+  // Phones see a smaller slice of the arena so the characters stay readable.
+  const small = document.body.classList.contains('touch') || width < 900;
+  scale = small ? Math.min(width / 900, height / 520) : Math.min(width / 1350, height / 850);
 }
 addEventListener('resize', resize);
 resize();

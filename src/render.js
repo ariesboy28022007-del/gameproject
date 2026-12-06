@@ -61,7 +61,10 @@ export class Renderer {
     this.canvas.width = this.w * d;
     this.canvas.height = this.h * d;
     this.c.setTransform(d, 0, 0, d, 0, 0);
-    this.scale = Math.max(0.55, Math.min(1, this.w / 1200, this.h / 780));
+    // Phones (`compact`) show a smaller slice of the world so the hero stays readable.
+    this.scale = this.compact
+      ? Math.max(0.55, Math.min(1, this.w / 1000, this.h / 540))
+      : Math.max(0.55, Math.min(1, this.w / 1200, this.h / 780));
   }
   background(theme, t, menu) {
     const c = this.c,

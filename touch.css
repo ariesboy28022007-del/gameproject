@@ -1,0 +1,134 @@
+/* On-screen controls; shown only on touch devices while a match is running. */
+.touch-controls {
+  display: none;
+}
+body.touch {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+body.touch canvas {
+  touch-action: none;
+}
+body.touch.playing .touch-controls {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none; /* only the buttons catch touches; the rest aims at the canvas */
+}
+.touch-button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #d5f99e80;
+  background: #0d2a2bb8;
+  color: #eef7df;
+  font:
+    400 26px 'Russo One',
+    Arial,
+    sans-serif;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-button.held {
+  background: #c6ed88;
+  color: #17271b;
+}
+/* Left thumb: ◀ ▼ ▶ along the bottom edge. */
+.touch-left {
+  left: calc(14px + env(safe-area-inset-left));
+  bottom: calc(86px + env(safe-area-inset-bottom));
+}
+.touch-crouch {
+  left: calc(94px + env(safe-area-inset-left));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+}
+.touch-right {
+  left: calc(174px + env(safe-area-inset-left));
+  bottom: calc(86px + env(safe-area-inset-bottom));
+}
+/* Right thumb: jump in the corner, attack and chest beside it. */
+.touch-jump {
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: 84px;
+  height: 84px;
+}
+.touch-attack {
+  right: calc(110px + env(safe-area-inset-right));
+  bottom: calc(40px + env(safe-area-inset-bottom));
+}
+.touch-use {
+  right: calc(26px + env(safe-area-inset-right));
+  bottom: calc(112px + env(safe-area-inset-bottom));
+  width: 62px;
+  height: 62px;
+  font:
+    800 11px Arial,
+    sans-serif;
+}
+@media (max-height: 430px) {
+  .touch-button {
+    width: 56px;
+    height: 56px;
+    font-size: 22px;
+  }
+  .touch-left {
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  .touch-crouch {
+    left: calc(80px + env(safe-area-inset-left));
+  }
+  .touch-right {
+    left: calc(146px + env(safe-area-inset-left));
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  .touch-jump {
+    width: 70px;
+    height: 70px;
+  }
+  .touch-attack {
+    right: calc(96px + env(safe-area-inset-right));
+  }
+  .touch-use {
+    width: 52px;
+    height: 52px;
+    font-size: 11px;
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Solo HUD on touch screens: keep the thumbs' corners free. */
+body.touch .game-help,
+body.touch .slot span {
+  display: none;
+}
+body.touch .inventory {
+  left: 50%;
+  bottom: calc(8px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  gap: 6px;
+}
+body.touch .slot {
+  width: 52px;
+  height: 52px;
+}
+body.touch .run-stats {
+  right: auto;
+  bottom: auto;
+  left: calc(12px + env(safe-area-inset-left));
+  top: 74px;
+  text-align: left;
+  gap: 2px;
+}
+body.touch .run-stats span {
+  font-size: 15px;
+  letter-spacing: 2px;
+}

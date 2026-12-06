@@ -24,7 +24,7 @@ const MIME = {
   '.ttf': 'font/ttf',
 };
 // Only these files are ever served: the game itself, never tests or package files.
-const PUBLIC_FILES = /^\/(index\.html|online\.html|style\.css|online\.css)$/;
+const PUBLIC_FILES = /^\/(index\.html|online\.html|style\.css|online\.css|touch\.css)$/;
 const PUBLIC_MODULES = /^\/src\/[\w/-]+\.js$/;
 const PUBLIC_FONTS = /^\/fonts\/[\w-]+\.ttf$/;
 // No third-party code or requests; inline styles are used by a few elements.

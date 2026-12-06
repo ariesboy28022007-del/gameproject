@@ -288,3 +288,107 @@ input {
 input[type='range'] {
   accent-color: #c6ed88;
 }
+#audio-settings {
+  max-height: 92vh;
+  overflow: auto;
+  width: min(480px, 94vw);
+  max-width: none;
+}
+#audio-settings h3 {
+  margin: 22px 0 6px;
+  font-size: 14px;
+  letter-spacing: 2px;
+  color: #caf38e;
+}
+#audio-settings button:not(.binding) {
+  width: 100%;
+  margin-top: 8px;
+}
+.key-grid {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.binding {
+  font: 800 16px monospace;
+  background: #203238;
+  border: 1px solid #adcab965;
+  border-bottom: 3px solid #adcab965;
+  border-radius: 4px;
+  padding: 9px;
+  color: #ffdda0;
+}
+.binding:hover {
+  background: #38514e;
+}
+kbd {
+  font: 11px monospace;
+  padding: 7px;
+  text-align: center;
+  border: 1px solid #adcab945;
+  border-bottom-width: 3px;
+  border-radius: 4px;
+}
+#rotate {
+  display: none;
+}
+
+/* Phones: on-screen buttons replace the keyboard, so the key hints go away. */
+body.touch #help,
+body.touch .bottom small {
+  display: none;
+}
+body.touch .bottom {
+  background: none;
+  padding: 0 0 10px;
+  pointer-events: none;
+}
+body.touch .bottom button {
+  pointer-events: auto;
+  padding: 9px 11px;
+  font-size: 12px;
+}
+body.touch .bottom #charge {
+  margin: 6px auto;
+}
+body.touch #rotate {
+  position: fixed;
+  z-index: 5;
+  top: 120px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  background: #712d2ae6;
+  border: 1px solid #efaf88;
+  border-radius: 9px;
+  font-weight: 800;
+  font-size: 13px;
+  pointer-events: none;
+}
+@media (orientation: portrait) {
+  body.touch #rotate {
+    display: block;
+  }
+}
+@media (max-height: 500px) {
+  header {
+    padding: 8px 14px;
+  }
+  .match-top {
+    top: 50px;
+    font-size: 12px;
+  }
+  #spectator {
+    top: 80px;
+  }
+  .panel {
+    max-height: 92vh;
+    padding: 18px;
+  }
+  .panel h1 {
+    font-size: 30px;
+    margin: 6px 0 10px;
+  }
+}
